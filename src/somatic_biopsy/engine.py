@@ -8,6 +8,7 @@ from somatic_biopsy.models import Finding, Severity
 from somatic_biopsy.scanners import (
     scan_agent_file,
     scan_gguf_file,
+    scan_hf_config,
     scan_mcp_file,
     scan_modelfile,
     scan_weight_file,
@@ -28,6 +29,11 @@ MCP_FILENAMES = {
     "mcp.json",
     "mcp_config.json",
     "claude_desktop_config.json",
+}
+
+HF_CONFIG_FILENAMES = {
+    "config.json",
+    "tokenizer_config.json",
 }
 
 WEIGHT_EXTENSIONS = {".pkl", ".pickle", ".pt", ".pth", ".bin", ".ckpt"}
@@ -86,6 +92,8 @@ def scan_file(path: Path, custom_rules: list[dict] | None = None) -> list[Findin
         findings.extend(scan_modelfile(path))
     elif name_lower in MCP_FILENAMES or (suffix == ".json" and "mcp" in name_lower):
         findings.extend(scan_mcp_file(path))
+    elif name_lower in HF_CONFIG_FILENAMES:
+        findings.extend(scan_hf_config(path))
     elif name_lower in AGENT_FILENAMES:
         findings.extend(scan_agent_file(path))
 

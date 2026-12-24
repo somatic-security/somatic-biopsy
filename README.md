@@ -34,6 +34,7 @@ Before an AI agent runs on your laptop, CI runner, or across Physical AI or agen
 | **Pickle / PyTorch (`.pkl`, `.pt`, `.bin`)** | `SB-WGT-*` | Static opcode inspection for `os.system`, `subprocess.Popen`, `eval`/`exec` without deserializing, plus unsafe `torch.load()` calls in Python. |
 | **Ollama `Modelfile`** | `SB-MF-*` | Unpinned `FROM` tags, safety-override directives, and exfiltration URLs in `SYSTEM`/`TEMPLATE` blocks. |
 | **MCP Configs (`mcp.json`, Claude/Cursor)** | `SB-MCP-*` | Unpinned `npx -y`/`uvx` supply-chain execution, shell metacharacters, hardcoded API keys in `env`, overly broad filesystem roots (`/`), and plaintext remote HTTP. |
+| **Hugging Face Config & Loaders (`config.json`, `tokenizer_config.json`, `.py`)** | `SB-HF-*` | Cross-repo and custom `auto_map` remote code execution hooks, poisoned `chat_template` SSTI gadgets, and `trust_remote_code=True` calls in Python. |
 | **Agent Rules (`SKILL.md`, `AGENTS.md`, `.cursorrules`)** | `SB-AGT-*` | Invisible Unicode/zero-width/Tag-block prompt smuggling, base64-obfuscated shell payloads, and `curl \| sh` instructions. |
 
 ## 30-Second Quickstart

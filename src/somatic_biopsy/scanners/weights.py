@@ -23,6 +23,7 @@ DANGEROUS_PICKLE_MARKERS = [
 ]
 
 TORCH_LOAD_RE = re.compile(r"torch\.load\s*\(([^)]*)\)", re.S)
+TRUST_REMOTE_CODE_RE = re.compile(r"\btrust_remote_code\s*=\s*True\b")
 
 
 def _is_pickle_stream(data: bytes) -> bool:
@@ -53,6 +54,23 @@ def scan_weight_file(path: Path) -> list[Finding]:
                         evidence=match.group(0).splitlines()[0][:120],
                     )
                 )
+        for match in TRUST_REMOTE_CODE_RE.finditer(text):
+            line_no = text[: match.start()].count("\n") + 1
+            line_text = text.splitlines()[line_no - 1].strip()
+            findings.append(
+                Finding(
+                    rule_id="SB-HF-004",
+                    title="Remote Python execution enabled via trust_remote_code=True",
+                    severity=Severity.HIGH,
+                    category="hf-config",
+                    file_path=str(path),
+                    line=line_no,
+                    message="trust_remote_code=True downloads and executes arbitrary Python modules from model repositories.",
+                    remediation="Remove trust_remote_code=True or pin an audited immutable commit SHA via revision='<sha>'.",
+                    owasp="LLM03:2025 Supply Chain",
+                    evidence=line_text[:120],
+                )
+            )
         return findings
 
     if suffix not in PICKLE_EXTENSIONS:
