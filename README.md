@@ -20,7 +20,7 @@
 
 ---
 
-Before an AI agent runs on your laptop, CI runner, or edge node, run a `biopsy` on its untrusted artifacts. Zero external runtime dependencies.
+Before an AI agent runs on your laptop, CI runner, or across Physical AI or agent fleets, run a `biopsy` on its untrusted artifacts. Zero external runtime dependencies.
 
 <p align="center">
   <img src="assets/biopsy-hf-demo.gif" alt="Live Somatic Biopsy scan of a Hugging Face GGUF model" width="840" />
@@ -54,7 +54,11 @@ biopsy scan . --format sarif --output biopsy.sarif
 
 ## Why Somatic Biopsy?
 
-Static inspection is the **pre-flight gate**—catching poisoned models, trojanized MCP configs, and smuggled skill instructions before they ever load or execute on your machine or CI runner.
+Existing scanners check one slice. Somatic Biopsy is a single zero-dependency, offline pre-flight gate across the entire local AI execution stack in one ~50ms pass without loading weights into RAM:
+
+- **Beyond weight-only scanners:** Inspects GGUF `tokenizer.chat_template` SSTI gadgets and Pickle opcodes *plus* Ollama Modelfiles, MCP configs, and agent skill files.
+- **Beyond config & MCP linters:** Parses binary GGUF headers and Pickle opcodes directly from bytes alongside JSON/Markdown rules in one unified SARIF 2.1.0 report.
+- **Built for offline & Physical AI:** Zero external dependencies, zero uploads, and zero telemetry on developer laptops, CI runners, and air-gapped robotics/edge nodes.
 
 ## Contributing & Contact
 
