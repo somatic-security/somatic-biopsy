@@ -1,0 +1,28 @@
+name: "Somatic Biopsy AI Security Scan"
+description: "Pre-execution static security scan for GGUF models, Ollama Modelfiles, MCP configs, and agent skills."
+inputs:
+  target:
+    description: "Directory or file to scan"
+    required: false
+    default: "."
+  fail-on:
+    description: "Minimum severity to fail the build (low, medium, high, critical, none)"
+    required: false
+    default: "high"
+  sarif-file:
+    description: "Optional path to write SARIF 2.1.0 output"
+    required: false
+    default: "biopsy-results.sarif"
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - name: Install somatic-biopsy
+      shell: bash
+      run: pip install .
+    - name: Run Somatic Biopsy
+      shell: bash
+      run: biopsy scan "${{ inputs.target }}" --format sarif --output "${{ inputs.sarif-file }}" --fail-on "${{ inputs.fail-on }}"

@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from somatic_biopsy.models import Finding, Severity
+from somatic_biopsy.scanners import (
+    scan_agent_file,
+    scan_gguf_file,
+    scan_mcp_file,
+    scan_modelfile,
+    scan_weight_file,
+)
+
+IGNORE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache", "dist", "build"}
+
+AGENT_FILENAMES = {
+    "skill.md",
+    "agents.md",
+    "claude.md",
+    ".cursorrules",
+    ".windsurfrules",
+    "copilot-instructions.md",
+}
+
+MCP_FILENAMES = {
+    "mcp.json",
+    "mcp_config.json",
+    "claude_desktop_config.json",
+}
+
+WEIGHT_EXTENSIONS = {".pkl", ".pickle", ".pt", ".pth", ".bin", ".ckpt"}
+
+
+def _apply_custom_rules(path: Path, custom_rules: list[dict]) -> list[Finding]:
+    findings: list[Finding] = []
+    if not custom_rules:
+        return findings
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return findings
+    for rule in custom_rules:
+        globs = rule.get("file_patterns", ["*"])
+        if not any(path.match(g) for g in globs):
+            continue
+        regex = re.compile(rule["pattern"], re.I)
+        for idx, line in enumerate(text.splitlines(), start=1):
+            m = regex.search(line)
+            if m:
+                findings.append(
+                    Finding(
+                        rule_id=rule["id"],
+                        title=rule["title"],
+                        severity=Severity.from_str(rule.get("severity", "HIGH")),
+                        category=rule.get("category", "custom"),
+                        file_path=str(path),
+                        line=idx,
+                        message=rule.get("message", rule["title"]),
+                        remediation=rule.get("remediation", "Review matched line against security policy."),
+                        owasp=rule.get("owasp", ""),
+                        evidence=m.group(0)[:120],
+                    )
+                )
+    return findings
+
+
+def load_custom_rules(rules_path: Path | None) -> list[dict]:
+    if not rules_path:
+        return []
+    data = json.loads(rules_path.read_text(encoding="utf-8"))
+    return data.get("rules", []) if isinstance(data, dict) else []
+
+
+def scan_file(path: Path, custom_rules: list[dict] | None = None) -> list[Finding]:
+    name_lower = path.name.lower()
+    suffix = path.suffix.lower()
+    findings: list[Finding] = []
+
+    if suffix == ".gguf":
+        findings.extend(scan_gguf_file(path))
+    elif suffix in WEIGHT_EXTENSIONS or suffix == ".py":
+        findings.extend(scan_weight_file(path))
+    elif name_lower == "modelfile" or name_lower.endswith(".modelfile") or name_lower.startswith("modelfile."):
+        findings.extend(scan_modelfile(path))
+    elif name_lower in MCP_FILENAMES or (suffix == ".json" and "mcp" in name_lower):
+        findings.extend(scan_mcp_file(path))
+    elif name_lower in AGENT_FILENAMES:
+        findings.extend(scan_agent_file(path))
+
+    if custom_rules and suffix not in {".gguf", ".pkl", ".pt", ".pth", ".bin", ".ckpt"}:
+        findings.extend(_apply_custom_rules(path, custom_rules))
+
+    return findings
+
+
+def scan_target(target: Path, custom_rules: list[dict] | None = None) -> tuple[list[Finding], int]:
+    findings: list[Finding] = []
+    files_scanned = 0
+
+    if target.is_file():
+        return scan_file(target, custom_rules), 1
+
+    for path in sorted(target.rglob("*")):
+        if any(part in IGNORE_DIRS for part in path.parts):
+            continue
+        if path.is_file():
+            files_scanned += 1
+            findings.extend(scan_file(path, custom_rules))
+
+    findings.sort(key=lambda f: (-int(f.severity), f.file_path, f.line or 0, f.rule_id))
+    return findings, files_scanned

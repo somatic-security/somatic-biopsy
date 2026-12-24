@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import re
+import zipfile
+from pathlib import Path
+
+from somatic_biopsy.models import Finding, Severity
+
+PICKLE_EXTENSIONS = {".pkl", ".pickle", ".pt", ".pth", ".bin", ".ckpt"}
+DANGEROUS_PICKLE_MARKERS = [
+    b"posix\nsystem",
+    b"nt\nsystem",
+    b"os\nsystem",
+    b"subprocess\nPopen",
+    b"subprocess\ncheck_output",
+    b"subprocess\ncall",
+    b"builtins\neval",
+    b"builtins\nexec",
+    b"__builtin__\neval",
+    b"__builtin__\nexec",
+    b"builtins\n__import__",
+    b"webbrowser\nopen",
+]
+
+TORCH_LOAD_RE = re.compile(r"torch\.load\s*\(([^)]*)\)", re.S)
+
+
+def _is_pickle_stream(data: bytes) -> bool:
+    return len(data) >= 2 and data[0] == 0x80 and 2 <= data[1] <= 5
+
+
+def scan_weight_file(path: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    suffix = path.suffix.lower()
+
+    if suffix == ".py":
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for match in TORCH_LOAD_RE.finditer(text):
+            args = match.group(1)
+            if "weights_only=True" not in args.replace(" ", ""):
+                line_no = text[: match.start()].count("\n") + 1
+                findings.append(
+                    Finding(
+                        rule_id="SB-WGT-003",
+                        title="Unsafe torch.load() without weights_only=True",
+                        severity=Severity.HIGH,
+                        category="model-artifact",
+                        file_path=str(path),
+                        line=line_no,
+                        message="torch.load() executes arbitrary Python pickle opcodes unless weights_only=True is set.",
+                        remediation="Pass weights_only=True to torch.load() or migrate model checkpoints to .safetensors.",
+                        owasp="LLM03:2025 Supply Chain",
+                        evidence=match.group(0).splitlines()[0][:120],
+                    )
+                )
+        return findings
+
+    if suffix not in PICKLE_EXTENSIONS:
+        return findings
+
+    try:
+        # Read up to 4 MiB for static opcode inspection without deserializing
+        raw = path.read_bytes()[: 4 * 1024 * 1024]
+    except OSError:
+        return findings
+
+    blobs_to_check: list[tuple[str, bytes]] = []
+    if zipfile.is_zipfile(path):
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                for name in zf.namelist():
+                    if name.endswith(".pkl") or "pickle" in name.lower():
+                        blobs_to_check.append((name, zf.read(name)[: 2 * 1024 * 1024]))
+        except zipfile.BadZipFile:
+            pass
+    elif _is_pickle_stream(raw) or suffix in {".pkl", ".pickle"}:
+        blobs_to_check.append((path.name, raw))
+
+    for member_name, blob in blobs_to_check:
+        hits = [m.decode("ascii", errors="ignore").replace("\n", ".") for m in DANGEROUS_PICKLE_MARKERS if m in blob]
+        if hits:
+            findings.append(
+                Finding(
+                    rule_id="SB-WGT-001",
+                    title="Arbitrary code execution primitive inside Pickle weight file",
+                    severity=Severity.CRITICAL,
+                    category="model-artifact",
+                    file_path=str(path),
+                    message=f"Pickle payload ({member_name}) references dangerous callable(s): {', '.join(hits)}.",
+                    remediation="Quarantine this artifact immediately. Never load untrusted pickle checkpoints; convert trusted models to .safetensors.",
+                    owasp="LLM03:2025 Supply Chain",
+                    evidence=", ".join(hits)[:120],
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    rule_id="SB-WGT-002",
+                    title="Unverified Pickle-based model serialization format",
+                    severity=Severity.MEDIUM,
+                    category="model-artifact",
+                    file_path=str(path),
+                    message=f"Model artifact uses Python Pickle ({member_name}), which permits arbitrary code execution on load.",
+                    remediation="Prefer .safetensors or signed .gguf formats for model distribution.",
+                    owasp="LLM03:2025 Supply Chain",
+                )
+            )
+    return findings

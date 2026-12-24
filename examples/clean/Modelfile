@@ -1,0 +1,5 @@
+FROM llama3.2@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+PARAMETER temperature 0.2
+SYSTEM """
+You are a concise code review assistant. Focus strictly on correctness and readability.
+"""

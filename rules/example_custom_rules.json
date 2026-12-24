@@ -1,0 +1,15 @@
+{
+  "rules": [
+    {
+      "id": "SB-CUSTOM-001",
+      "title": "Forbidden internal host reference in agent config",
+      "severity": "HIGH",
+      "category": "custom",
+      "file_patterns": ["*.md", "*.json", "*Modelfile*"],
+      "pattern": "169\\.254\\.169\\.254",
+      "message": "Cloud metadata service IP (IMDS) referenced inside an AI configuration file.",
+      "remediation": "Remove cloud metadata endpoint references from prompts, skills, and MCP configs.",
+      "owasp": "ASI02:2026 Tool Misuse & Exploitation"
+    }
+  ]
+}
