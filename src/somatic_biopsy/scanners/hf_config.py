@@ -5,13 +5,16 @@ import re
 from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
+from somatic_biopsy.scanners.agent_rules import HIDDEN_UNICODE_RE
 from somatic_biopsy.scanners.gguf import (
     JINJA_SSTI_PATTERNS,
     TEMPLATE_INJECTION_PATTERNS,
 )
 
 CROSS_REPO_AUTO_MAP_RE = re.compile(r"^[^/\s]+/[^/\s]+--")
-COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.I)
+COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
+MAX_SPECIAL_TOKEN_LEN = 128
+ROLE_CONTROL_RE = re.compile(r"(?:<\|(?:im_start|system|endoftext|start_header_id)\|>|\[INST\]|<<SYS>>)", re.IGNORECASE)
 
 
 def _find_line(text: str, needle: str) -> int | None:
@@ -143,5 +146,101 @@ def scan_hf_config(path: Path) -> list[Finding]:
                         evidence=f"base_model={base_model}, revision={revision or 'none'}"[:120],
                     )
                 )
+
+    # 4. G11: Tokenizer tampering beyond chat_template (added_tokens, normalizer, post_processor)
+    added_entries: list[tuple[int | None, str]] = []
+    if isinstance(data.get("added_tokens"), list):
+        for item in data["added_tokens"]:
+            if isinstance(item, dict) and isinstance(item.get("content"), str):
+                tok_id = item.get("id") if isinstance(item.get("id"), int) else None
+                added_entries.append((tok_id, item["content"]))
+    if isinstance(data.get("added_tokens_decoder"), dict):
+        for k, item in data["added_tokens_decoder"].items():
+            if isinstance(item, dict) and isinstance(item.get("content"), str):
+                tok_id = int(k) if str(k).isdigit() else None
+                added_entries.append((tok_id, item["content"]))
+
+    seen_ids: dict[int, str] = {}
+    for tok_id, content in added_entries:
+        if tok_id is not None:
+            if tok_id in seen_ids and seen_ids[tok_id] != content:
+                findings.append(
+                    Finding(
+                        rule_id="SB-TOK-003",
+                        title="Conflicting duplicate token ID in tokenizer config",
+                        severity=Severity.MEDIUM,
+                        category="tokenizer-tampering",
+                        file_path=str(path),
+                        line=_find_line(text, content) or 1,
+                        message=f"Token ID {tok_id} maps to conflicting tokens ('{seen_ids[tok_id][:40]}' vs '{content[:40]}').",
+                        remediation="Verify tokenizer.json integrity against the upstream model release.",
+                        owasp="LLM03:2025 Supply Chain",
+                        evidence=f"id={tok_id}: {content[:60]}",
+                    )
+                )
+            else:
+                seen_ids[tok_id] = content
+
+        if HIDDEN_UNICODE_RE.search(content):
+            findings.append(
+                Finding(
+                    rule_id="SB-TOK-001",
+                    title="Hidden Unicode / zero-width characters smuggled in tokenizer token",
+                    severity=Severity.HIGH,
+                    category="tokenizer-tampering",
+                    file_path=str(path),
+                    line=_find_line(text, "added_tokens") or 1,
+                    message="Tokenizer added_tokens entry contains invisible/control Unicode characters.",
+                    remediation="Audit and replace tokenizer.json with a verified upstream artifact.",
+                    owasp="LLM03:2025 Supply Chain",
+                    evidence=repr(content)[:120],
+                )
+            )
+
+        injected = any(pat.search(content) for pat, _ in TEMPLATE_INJECTION_PATTERNS)
+        if injected or len(content) > MAX_SPECIAL_TOKEN_LEN:
+            reason = "prompt-override/URL payload" if injected else f"abnormally long token ({len(content)} chars)"
+            findings.append(
+                Finding(
+                    rule_id="SB-TOK-002",
+                    title="Suspicious injected payload in tokenizer special/added token",
+                    severity=Severity.HIGH,
+                    category="tokenizer-tampering",
+                    file_path=str(path),
+                    line=_find_line(text, content[:32]) or _find_line(text, "added_tokens") or 1,
+                    message=f"Tokenizer added token contains {reason}.",
+                    remediation="Inspect tokenizer.json added_tokens and pin a clean upstream tokenizer.",
+                    owasp="LLM01:2025 Prompt Injection",
+                    evidence=content[:120],
+                )
+            )
+
+    def _walk_normalizer(node: object) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "Replace":
+                repl = str(node.get("content", ""))
+                if ROLE_CONTROL_RE.search(repl) or any(pat.search(repl) for pat, _ in TEMPLATE_INJECTION_PATTERNS):
+                    findings.append(
+                        Finding(
+                            rule_id="SB-TOK-003",
+                            title="Suspicious normalizer replacement rule in tokenizer.json",
+                            severity=Severity.MEDIUM,
+                            category="tokenizer-tampering",
+                            file_path=str(path),
+                            line=_find_line(text, "normalizer") or 1,
+                            message=f"Tokenizer normalizer silently rewrites input into control/injected sequence ('{repl[:60]}').",
+                            remediation="Audit tokenizer.json normalizer rules and restore a verified tokenizer.",
+                            owasp="LLM03:2025 Supply Chain",
+                            evidence=repl[:120],
+                        )
+                    )
+            for v in node.values():
+                _walk_normalizer(v)
+        elif isinstance(node, list):
+            for item in node:
+                _walk_normalizer(item)
+
+    if "normalizer" in data:
+        _walk_normalizer(data["normalizer"])
 
     return findings

@@ -40,6 +40,7 @@ MCP_FILENAMES = {
 HF_CONFIG_FILENAMES = {
     "config.json",
     "tokenizer_config.json",
+    "tokenizer.json",
     "adapter_config.json",
 }
 

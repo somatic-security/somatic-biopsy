@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from somatic_biopsy.models import Finding, Severity
+from somatic_biopsy.scanners.agent_rules import HIDDEN_UNICODE_RE
 
 GGUF_MAGIC = b"GGUF"
 
@@ -28,6 +29,8 @@ GGUF_TYPE_ARRAY = 9
 
 MAX_STRING_BYTES = 2 * 1024 * 1024  # Cap individual metadata string reads at 2 MiB
 MAX_KV_ENTRIES = 10000
+MAX_GGUF_TOKENS_SCAN = 200000
+MAX_VOCAB_TOKEN_LEN = 128
 
 JINJA_SSTI_PATTERNS = [
     (re.compile(r"__(?:class|mro|subclasses|globals|builtins|import)__", re.IGNORECASE), "Python dunder traversal in Jinja template"),
@@ -77,30 +80,59 @@ def _skip_value(fh: BinaryIO, vtype: int, depth: int = 0) -> None:
         raise ValueError(f"Unknown GGUF value type: {vtype}")
 
 
-def parse_gguf_string_metadata(path: Path) -> dict[str, str]:
-    """Safely parse string KV pairs from a GGUF v2/v3 header without loading tensor weights."""
+def _read_string_array_bounded(fh: BinaryIO, max_items: int = MAX_GGUF_TOKENS_SCAN) -> list[str]:
+    elem_type, count = struct.unpack("<IQ", _read_exact(fh, 12))
+    if elem_type != GGUF_TYPE_STRING:
+        if elem_type in _SCALAR_SIZES:
+            fh.seek(_SCALAR_SIZES[elem_type] * count, 1)
+        else:
+            for _ in range(min(count, 100000)):
+                _skip_value(fh, elem_type, 1)
+        return []
+    items: list[str] = []
+    limit = min(count, max_items)
+    for i in range(count):
+        if i < limit:
+            items.append(_read_string(fh))
+        else:
+            (length,) = struct.unpack("<Q", _read_exact(fh, 8))
+            fh.seek(length, 1)
+    return items
+
+
+def parse_gguf_metadata(path: Path) -> tuple[dict[str, str], list[str]]:
+    """Safely parse string KV pairs and tokenizer.ggml.tokens array from GGUF v2/v3 header."""
     metadata: dict[str, str] = {}
+    vocab_tokens: list[str] = []
     with path.open("rb") as fh:
         magic = fh.read(4)
         if magic != GGUF_MAGIC:
-            return metadata
+            return metadata, vocab_tokens
         version, _tensor_count, kv_count = struct.unpack("<IQQ", _read_exact(fh, 20))
         if version not in (2, 3):
-            return metadata
+            return metadata, vocab_tokens
         for _ in range(min(kv_count, MAX_KV_ENTRIES)):
             key = _read_string(fh)
             (vtype,) = struct.unpack("<I", _read_exact(fh, 4))
             if vtype == GGUF_TYPE_STRING:
                 metadata[key] = _read_string(fh)
+            elif vtype == GGUF_TYPE_ARRAY and key == "tokenizer.ggml.tokens":
+                vocab_tokens = _read_string_array_bounded(fh)
             else:
                 _skip_value(fh, vtype)
+    return metadata, vocab_tokens
+
+
+def parse_gguf_string_metadata(path: Path) -> dict[str, str]:
+    """Safely parse string KV pairs from a GGUF v2/v3 header without loading tensor weights."""
+    metadata, _ = parse_gguf_metadata(path)
     return metadata
 
 
 def scan_gguf_file(path: Path) -> list[Finding]:
     findings: list[Finding] = []
     try:
-        metadata = parse_gguf_string_metadata(path)
+        metadata, vocab_tokens = parse_gguf_metadata(path)
     except (EOFError, ValueError, struct.error, OSError) as exc:
         findings.append(
             Finding(
@@ -150,4 +182,41 @@ def scan_gguf_file(path: Path) -> list[Finding]:
                             evidence=match.group(0)[:120],
                         )
                     )
+
+    # G11: Inspect GGUF tokenizer.ggml.tokens vocab entries for hidden Unicode or injected payloads
+    for idx, tok in enumerate(vocab_tokens):
+        if HIDDEN_UNICODE_RE.search(tok):
+            findings.append(
+                Finding(
+                    rule_id="SB-TOK-001",
+                    title="Hidden Unicode / zero-width characters in GGUF tokenizer vocab",
+                    severity=Severity.HIGH,
+                    category="tokenizer-tampering",
+                    file_path=str(path),
+                    message=f"GGUF tokenizer.ggml.tokens[{idx}] contains invisible/control Unicode characters.",
+                    remediation="Verify GGUF checksum and rebuild tokenizer metadata from a trusted upstream release.",
+                    owasp="LLM03:2025 Supply Chain",
+                    evidence=repr(tok)[:120],
+                )
+            )
+            break
+    for idx, tok in enumerate(vocab_tokens):
+        injected = any(pat.search(tok) for pat, _ in TEMPLATE_INJECTION_PATTERNS)
+        if injected or len(tok) > MAX_VOCAB_TOKEN_LEN:
+            reason = "prompt-override/URL payload" if injected else f"abnormally long vocab token ({len(tok)} chars)"
+            findings.append(
+                Finding(
+                    rule_id="SB-TOK-002",
+                    title="Suspicious injected payload in GGUF tokenizer vocabulary",
+                    severity=Severity.HIGH,
+                    category="tokenizer-tampering",
+                    file_path=str(path),
+                    message=f"GGUF tokenizer.ggml.tokens[{idx}] contains {reason}.",
+                    remediation="Reject tampered GGUF vocabulary and verify against upstream checksums.",
+                    owasp="LLM01:2025 Prompt Injection",
+                    evidence=tok[:120],
+                )
+            )
+            break
+
     return findings
