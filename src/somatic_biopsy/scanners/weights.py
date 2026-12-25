@@ -24,6 +24,8 @@ DANGEROUS_PICKLE_MARKERS = [
 
 TORCH_LOAD_RE = re.compile(r"torch\.load\s*\(([^)]*)\)", re.DOTALL)
 TRUST_REMOTE_CODE_RE = re.compile(r"\btrust_remote_code\s*=\s*True\b")
+PEFT_ADAPTER_LOAD_RE = re.compile(r"(?:PeftModel\.from_pretrained|\.load_adapter)\s*\(([^)]*)\)", re.S)
+PINNED_SHA_REV_RE = re.compile(r"revision\s*=\s*['\"][0-9a-f]{40}['\"]", re.I)
 
 
 def _is_pickle_stream(data: bytes) -> bool:
@@ -71,6 +73,24 @@ def scan_weight_file(path: Path) -> list[Finding]:
                     evidence=line_text[:120],
                 )
             )
+        for match in PEFT_ADAPTER_LOAD_RE.finditer(text):
+            args = match.group(1)
+            if not PINNED_SHA_REV_RE.search(args):
+                line_no = text[: match.start()].count("\n") + 1
+                findings.append(
+                    Finding(
+                        rule_id="SB-ADP-002",
+                        title="Unpinned LoRA/PEFT adapter load without immutable commit revision",
+                        severity=Severity.MEDIUM,
+                        category="adapter-provenance",
+                        file_path=str(path),
+                        line=line_no,
+                        message="Adapter is loaded without pinning revision='<40-char-sha>' (vulnerable to silent adapter swap).",
+                        remediation="Pin an immutable 40-character commit SHA via revision='<sha>' and verify adapter hashes with `biopsy pin`.",
+                        owasp="LLM03:2025 Supply Chain",
+                        evidence=match.group(0).splitlines()[0][:120],
+                    )
+                )
         return findings
 
     if suffix not in PICKLE_EXTENSIONS:

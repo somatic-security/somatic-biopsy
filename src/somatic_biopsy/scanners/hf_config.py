@@ -11,6 +11,7 @@ from somatic_biopsy.scanners.gguf import (
 )
 
 CROSS_REPO_AUTO_MAP_RE = re.compile(r"^[^/\s]+/[^/\s]+--")
+COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.I)
 
 
 def _find_line(text: str, needle: str) -> int | None:
@@ -119,5 +120,28 @@ def scan_hf_config(path: Path) -> list[Finding]:
                             evidence=match.group(0)[:120],
                         )
                     )
+
+    # 3. G10: PEFT / LoRA adapter_config.json provenance check
+    if path.name.lower() == "adapter_config.json" or "peft_type" in data:
+        base_model = str(data.get("base_model_name_or_path", "")).strip()
+        revision = str(data.get("revision") or "").strip()
+        if base_model and not base_model.startswith(("./", "/", "../")):
+            if not COMMIT_SHA_RE.match(revision):
+                findings.append(
+                    Finding(
+                        rule_id="SB-ADP-001",
+                        title="Unpinned LoRA/PEFT adapter provenance in adapter_config.json",
+                        severity=Severity.HIGH,
+                        category="adapter-provenance",
+                        file_path=str(path),
+                        line=_find_line(text, "base_model_name_or_path") or 1,
+                        message=(
+                            f"Adapter references remote base model '{base_model}' without an immutable 40-char commit SHA revision."
+                        ),
+                        remediation="Pin adapter revision to an immutable commit SHA and lock adapter weights with `biopsy pin`.",
+                        owasp="LLM03:2025 Supply Chain",
+                        evidence=f"base_model={base_model}, revision={revision or 'none'}"[:120],
+                    )
+                )
 
     return findings

@@ -40,6 +40,7 @@ MCP_FILENAMES = {
 HF_CONFIG_FILENAMES = {
     "config.json",
     "tokenizer_config.json",
+    "adapter_config.json",
 }
 
 WEIGHT_EXTENSIONS = {".pkl", ".pickle", ".pt", ".pth", ".bin", ".ckpt"}

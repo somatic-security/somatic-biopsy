@@ -23,8 +23,10 @@ SENSITIVE_DRIFT_NAMES = {
     "modelfile",
     "config.json",
     "tokenizer_config.json",
+    "tokenizer.json",
+    "adapter_config.json",
 }
-SENSITIVE_DRIFT_EXTS = {".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".pyc", ".pyo", ".gguf", ".pkl"}
+SENSITIVE_DRIFT_EXTS = {".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".pyc", ".pyo", ".gguf", ".pkl", ".safetensors"}
 
 
 def sha256_file(path: Path) -> str:

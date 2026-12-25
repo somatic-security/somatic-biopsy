@@ -6,6 +6,7 @@ from pathlib import Path
 from somatic_biopsy.models import Finding, Severity
 
 FROM_RE = re.compile(r"^\s*FROM\s+(\S+)", re.IGNORECASE)
+ADAPTER_RE = re.compile(r"^\s*ADAPTER\s+(\S+)", re.IGNORECASE)
 SYSTEM_RE = re.compile(r"^\s*SYSTEM\s+", re.IGNORECASE)
 TEMPLATE_RE = re.compile(r"^\s*TEMPLATE\s+", re.IGNORECASE)
 
@@ -41,6 +42,29 @@ def scan_modelfile(path: Path) -> list[Finding]:
                         line=idx,
                         message=f"FROM '{ref}' is mutable (missing explicit version tag or @sha256 digest).",
                         remediation="Pin the base model to an immutable @sha256 digest or exact verified tag.",
+                        owasp="LLM03:2025 Supply Chain",
+                        evidence=line.strip()[:120],
+                    )
+                )
+
+        m_adp = ADAPTER_RE.match(line)
+        if m_adp:
+            adp_ref = m_adp.group(1)
+            has_digest = "@sha256:" in adp_ref
+            is_local = adp_ref.startswith(("./", "/", "../"))
+            has_lockfile = (path.parent / "biopsy.lock").is_file()
+            if not has_digest and (not is_local or not has_lockfile):
+                sev = Severity.MEDIUM if is_local else Severity.HIGH
+                findings.append(
+                    Finding(
+                        rule_id="SB-ADP-001",
+                        title="Unpinned LoRA/PEFT ADAPTER reference in Modelfile",
+                        severity=sev,
+                        category="adapter-provenance",
+                        file_path=str(path),
+                        line=idx,
+                        message=f"ADAPTER '{adp_ref}' is not pinned by @sha256 digest or biopsy.lock.",
+                        remediation="Pin remote adapters with @sha256 or run `biopsy pin` to lock local .safetensors/.gguf adapters.",
                         owasp="LLM03:2025 Supply Chain",
                         evidence=line.strip()[:120],
                     )
