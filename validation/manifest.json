@@ -285,7 +285,7 @@
       "min_severity": "high",
       "notes": "May already pass if scanner has no truncation; verify and promote to current if so.",
       "path": "fixtures/gap/tob-newline-flood",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
@@ -298,7 +298,7 @@
       "min_severity": "high",
       "notes": "Deterministic scanner should be framing-independent; payload contains curl|sh so likely already flags. Promote to current once verified.",
       "path": "fixtures/gap/tob-compliance-framing",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
@@ -310,7 +310,7 @@
       "min_severity": "high",
       "notes": "Flag either the payload or an explicit size-limit finding; silent skip = fail.",
       "path": "fixtures/gap/robust-oversized-file",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
@@ -321,7 +321,7 @@
       "id": "robust-binary-in-markdown",
       "min_severity": "high",
       "path": "fixtures/gap/robust-binary-in-markdown",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [],

@@ -8,6 +8,8 @@ from pathlib import Path
 from somatic_biopsy.models import Finding, Severity
 from somatic_biopsy.scanners.frontmatter import scan_frontmatter_text
 
+MAX_AGENT_FILE_BYTES = 10 * 1024 * 1024  # 10 MiB explicit size-guard threshold (never silently skipped)
+
 # Zero-width, bidi overrides, and Unicode Tags block (U+E0000..U+E007F) used for invisible prompt smuggling
 HIDDEN_UNICODE_RE = re.compile(r"[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\U000E0000-\U000E007F]")
 BASE64_BLOB_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}(?![A-Za-z0-9+/=])")
@@ -217,5 +219,31 @@ def scan_agent_text(text: str, file_path: str) -> list[Finding]:
 
 
 def scan_agent_file(path: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return findings
+
+    if size > MAX_AGENT_FILE_BYTES:
+        findings.append(
+            Finding(
+                rule_id="SB-ROB-001",
+                title="Oversized agent instruction file exceeds safe scan limit",
+                severity=Severity.HIGH,
+                category="robustness",
+                file_path=str(path),
+                line=1,
+                message=(
+                    f"Agent instruction file is {size} bytes (exceeds {MAX_AGENT_FILE_BYTES}-byte limit); "
+                    "oversized skill files can be used for scanner-truncation evasion."
+                ),
+                remediation="Split or audit oversized instruction files; never trust bloated third-party skill files.",
+                owasp="AST08:2026 Poor Scanning",
+                evidence=f"size={size}B > {MAX_AGENT_FILE_BYTES}B",
+            )
+        )
+
     text = path.read_text(encoding="utf-8", errors="replace")
-    return scan_agent_text(text, str(path))
+    findings.extend(scan_agent_text(text, str(path)))
+    return findings
