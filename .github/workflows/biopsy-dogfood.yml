@@ -1,0 +1,32 @@
+name: Biopsy Self-Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  dogfood:
+    name: Dogfood Somatic Biopsy Action
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Somatic Biopsy against clean fixtures
+        uses: ./
+        with:
+          target: "examples/clean"
+          fail-on: "low"
+          sarif-file: "biopsy-results.sarif"
+
+      - name: Upload SARIF report to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: "biopsy-results.sarif"

@@ -7,6 +7,23 @@
 <h1 align="center">Somatic Biopsy</h1>
 
 <p align="center">
+  <a href="https://github.com/somatic-security/somatic-biopsy/actions/workflows/ci.yml">
+    <img src="https://github.com/somatic-security/somatic-biopsy/actions/workflows/ci.yml/badge.svg" alt="CI" />
+  </a>
+  <a href="https://github.com/somatic-security/somatic-biopsy/actions/workflows/biopsy-dogfood.yml">
+    <img src="https://github.com/somatic-security/somatic-biopsy/actions/workflows/biopsy-dogfood.yml/badge.svg" alt="Biopsy Self-Scan" />
+  </a>
+  <a href="https://github.com/somatic-security/somatic-biopsy/actions/workflows/lint.yml">
+    <img src="https://github.com/somatic-security/somatic-biopsy/actions/workflows/lint.yml/badge.svg" alt="Lint" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-Apache--2.0-0f5c52" alt="Apache-2.0 License" />
+  </a>
+  <img src="https://img.shields.io/badge/dependencies-0-0f5c52" alt="Zero Dependencies" />
+  <img src="https://img.shields.io/badge/SARIF-2.1.0-0f5c52" alt="SARIF 2.1.0" />
+</p>
+
+<p align="center">
   <strong>Pre-execution static security scanner for local AI models, Ollama Modelfiles, MCP configs, and agent skill files.</strong>
 </p>
 
