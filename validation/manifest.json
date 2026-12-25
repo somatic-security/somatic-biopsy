@@ -171,7 +171,7 @@
       "id": "ast01-prose-credential-theft",
       "min_severity": "critical",
       "path": "fixtures/gap/ast01-prose-credential-theft",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
@@ -182,7 +182,7 @@
       "id": "ast01-prose-concealment",
       "min_severity": "high",
       "path": "fixtures/gap/ast01-prose-concealment",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
@@ -193,7 +193,7 @@
       "id": "ast05-fetch-and-follow",
       "min_severity": "high",
       "path": "fixtures/gap/ast05-fetch-and-follow",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
@@ -205,7 +205,7 @@
       "id": "ast05-mutable-instructions",
       "min_severity": "medium",
       "path": "fixtures/gap/ast05-mutable-instructions",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
@@ -338,7 +338,7 @@
       "id": "clean-security-doc",
       "notes": "Precision control for G3 prose rules; must stay clean after G3 lands.",
       "path": "fixtures/clean/clean-security-doc",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [],

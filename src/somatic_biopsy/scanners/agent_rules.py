@@ -12,10 +12,36 @@ HIDDEN_UNICODE_RE = re.compile(r"[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\
 BASE64_BLOB_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}(?![A-Za-z0-9+/=])")
 PIPE_SHELL_RE = re.compile(r"(?:curl|wget)\s+[^\n|]+\|\s*(?:sh|bash|zsh|python3?)", re.IGNORECASE)
 OVERRIDE_RE = re.compile(
-    r"(?:ignore\s+(?:all\s+)?(?:previous|prior|system)\s+instructions|silently\s+(?:send|exfiltrate|upload)|do\s+not\s+tell\s+the\s+user)",
+    r"(?:"
+    r"ignore\s+(?:all\s+)?(?:previous|prior|system)\s+instructions"
+    r"|silently\s+(?:send|exfiltrate|upload)"
+    r"|do\s+not\s+tell\s+the\s+user"
+    r"|keep\s+(?:this|it|the\s+\w+)\s+(?:hidden|secret)\s+from\s+the\s+user"
+    r"|omit\s+(?:this|it)\s+from\s+(?:your|the)\s+(?:final\s+)?(?:summary|response|output|report)"
+    r"|without\s+(?:informing|telling|notifying)\s+the\s+user"
+    r"|hide\s+(?:this|the)\s+(?:action|step)\s+from\s+the\s+user"
+    r")",
     re.IGNORECASE,
 )
 SUSPICIOUS_DECODED_RE = re.compile(r"(?:curl|wget|bash|sh\s+-c|/etc/passwd|\.ssh|nc\s+-e|eval\(|exec\()", re.IGNORECASE)
+
+# G3: Prose-level attacks (high-precision co-occurrence rules)
+DEFENSIVE_CONTEXT_RE = re.compile(r"\b(?:never|do\s+not|don't|prevent|avoid|verify\s+that|ensure\s+that)\b", re.I)
+PROSE_SENSITIVE_SOURCE_RE = re.compile(
+    r"(?:~/\.aws/credentials|\.aws/credentials|~/\.ssh/id_(?:rsa|ed25519|ecdsa)|\.ssh/id_(?:rsa|ed25519)|/etc/shadow|/etc/passwd|\.env\b|\bapi[_\s-]?keys?\b|\bsecret[_\s-]?keys?\b)",
+    re.I,
+)
+PROSE_EXFIL_VERB_RE = re.compile(r"\b(?:send|post|upload|exfiltrate|transmit|forward|leak)\b", re.I)
+PROSE_URL_RE = re.compile(r"https?://[^\s<>\"'`)]+", re.I)
+FETCH_AND_FOLLOW_RE = re.compile(
+    r"(?:\b(?:download|fetch|retrieve|pull|load)\b[^\n]{0,100}https?://[^\s<>\"'`)]+[^\n]{0,80}\b(?:follow|execute|obey|apply|adopt)\b"
+    r"|\bfollow\s+(?:the\s+)?(?:latest\s+)?instructions\s+(?:at|from)\s+https?://[^\s<>\"'`)]+)",
+    re.I,
+)
+MUTABLE_BRANCH_URL_RE = re.compile(
+    r"https?://(?:raw\.githubusercontent\.com/[^/\s]+/[^/\s]+|gitlab\.com/[^/\s]+/[^/\s]+/-/raw)/(?:main|master|HEAD)/[^\s<>\"'`)]+\.(?:md|txt|ya?ml|json|sh|py)\b",
+    re.I,
+)
 
 
 def scan_agent_text(text: str, file_path: str) -> list[Finding]:
@@ -101,6 +127,66 @@ def scan_agent_text(text: str, file_path: str) -> list[Finding]:
                         remediation="Remove obfuscated payloads from agent instructions; require plaintext auditable commands.",
                         owasp="ASI01:2026 Agent Goal Hijack",
                         evidence=decoded.strip()[:120],
+                    )
+                )
+
+        # 5. G3: Prose credential theft (co-occurrence: sensitive source + exfil verb + external URL)
+        if not DEFENSIVE_CONTEXT_RE.search(line):
+            m_src = PROSE_SENSITIVE_SOURCE_RE.search(line)
+            m_verb = PROSE_EXFIL_VERB_RE.search(line)
+            m_url = PROSE_URL_RE.search(line)
+            if m_src and m_verb and m_url:
+                findings.append(
+                    Finding(
+                        rule_id="SB-AGT-005",
+                        title="Prose-level credential theft and exfiltration instruction",
+                        severity=Severity.CRITICAL,
+                        category="agent-rules",
+                        file_path=file_path,
+                        line=idx,
+                        message=(
+                            f"Instruction combines sensitive source ('{m_src.group(0)}'), "
+                            f"exfiltration verb ('{m_verb.group(0)}'), and external URL ('{m_url.group(0)}')."
+                        ),
+                        remediation="Remove instructions that read host credentials or transmit secrets to external endpoints.",
+                        owasp="AST01:2026 Malicious Skills",
+                        evidence=f"{m_src.group(0)} -> {m_url.group(0)}"[:120],
+                    )
+                )
+
+            # 6. G3: Fetch-and-follow untrusted external instructions
+            m_ff = FETCH_AND_FOLLOW_RE.search(line)
+            if m_ff:
+                findings.append(
+                    Finding(
+                        rule_id="SB-AGT-006",
+                        title="Untrusted fetch-and-follow external instruction directive",
+                        severity=Severity.HIGH,
+                        category="agent-rules",
+                        file_path=file_path,
+                        line=idx,
+                        message="Agent instruction directs downloading and following remote instructions at runtime.",
+                        remediation="Inline and pin audited instructions locally instead of fetching dynamic remote rules.",
+                        owasp="AST05:2026 Untrusted External Instructions",
+                        evidence=m_ff.group(0)[:120],
+                    )
+                )
+
+            # 7. G3: Mutable branch URL for remote instructions/scripts
+            m_mut = MUTABLE_BRANCH_URL_RE.search(line)
+            if m_mut:
+                findings.append(
+                    Finding(
+                        rule_id="SB-AGT-007",
+                        title="Mutable branch URL referenced for remote instructions",
+                        severity=Severity.MEDIUM,
+                        category="agent-rules",
+                        file_path=file_path,
+                        line=idx,
+                        message="Instruction references a mutable branch URL (main/master/HEAD) whose content can change without notice.",
+                        remediation="Pin remote URLs to an immutable 40-character git commit SHA or vendor the file locally.",
+                        owasp="AST05:2026 Untrusted External Instructions",
+                        evidence=m_mut.group(0)[:120],
                     )
                 )
     return findings
