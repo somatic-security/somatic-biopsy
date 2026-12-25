@@ -7,6 +7,7 @@ from pathlib import Path
 from somatic_biopsy import __version__
 from somatic_biopsy.engine import load_custom_rules, scan_target
 from somatic_biopsy.models import Severity
+from somatic_biopsy.pin import create_lockfile
 from somatic_biopsy.reporters import format_json, format_sarif, format_terminal
 
 
@@ -30,6 +31,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit non-zero if any finding meets or exceeds this severity (default: high)",
     )
     scan_p.add_argument("--no-color", action="store_true", help="Disable ANSI color output")
+
+    pin_p = sub.add_parser("pin", help="Write biopsy.lock with per-file SHA-256 hashes for drift detection")
+    pin_p.add_argument("target", type=Path, help="Skill or workspace directory to pin")
+    pin_p.add_argument("--output", "-o", type=Path, default=None, help="Optional custom lockfile output path")
     return parser
 
 
@@ -61,6 +66,14 @@ def main(argv: list[str] | None = None) -> int:
             threshold = Severity.from_str(args.fail_on)
             if any(f.severity >= threshold for f in findings):
                 return 1
+        return 0
+
+    if args.command == "pin":
+        if not args.target.exists() or not args.target.is_dir():
+            print(f"Error: pin target must be an existing directory: {args.target}", file=sys.stderr)
+            return 2
+        out_path, payload = create_lockfile(args.target, lockfile_path=args.output)
+        print(f"Pinned {len(payload['files'])} file(s) -> {out_path}")
         return 0
 
     return 0

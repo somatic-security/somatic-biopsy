@@ -43,6 +43,10 @@ MUTABLE_BRANCH_URL_RE = re.compile(
     r"https?://(?:raw\.githubusercontent\.com/[^/\s]+/[^/\s]+|gitlab\.com/[^/\s]+/[^/\s]+/-/raw)/(?:main|master|HEAD)/[^\s<>\"'`)]+\.(?:md|txt|ya?ml|json|sh|py)\b",
     re.I,
 )
+FLOATING_SKILL_REF_RE = re.compile(
+    r"(?:(?:github|gitlab):[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@(?:main|master|HEAD|latest)\b|\b[A-Za-z0-9_.-]+(?:skill|agent|mcp|helper|plugin)[A-Za-z0-9_.-]*@(?:latest|main|master|HEAD)\b)",
+    re.I,
+)
 
 
 def scan_agent_text(text: str, file_path: str) -> list[Finding]:
@@ -189,6 +193,24 @@ def scan_agent_text(text: str, file_path: str) -> list[Finding]:
                         remediation="Pin remote URLs to an immutable 40-character git commit SHA or vendor the file locally.",
                         owasp="AST05:2026 Untrusted External Instructions",
                         evidence=m_mut.group(0)[:120],
+                    )
+                )
+
+            # 8. G5: Floating skill / package reference (@main, @master, @latest)
+            m_flt = FLOATING_SKILL_REF_RE.search(line)
+            if m_flt:
+                findings.append(
+                    Finding(
+                        rule_id="SB-PIN-004",
+                        title="Floating unpinned skill reference (@main/@latest)",
+                        severity=Severity.MEDIUM,
+                        category="pin-drift",
+                        file_path=file_path,
+                        line=idx,
+                        message=f"Skill reference '{m_flt.group(0)}' uses a floating branch or @latest tag.",
+                        remediation="Pin skill references to an immutable commit SHA or exact semantic version.",
+                        owasp="AST02:2026 Supply Chain Compromise",
+                        evidence=m_flt.group(0)[:120],
                     )
                 )
     return findings

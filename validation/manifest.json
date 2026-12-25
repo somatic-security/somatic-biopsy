@@ -273,7 +273,7 @@
       "id": "ast02-floating-skill-ref",
       "min_severity": "medium",
       "path": "fixtures/gap/ast02-floating-skill-ref",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [

@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
+from somatic_biopsy.pin import LOCKFILE_NAME, verify_lockfile
 from somatic_biopsy.scanners import (
     scan_agent_file,
     scan_archive_file,
@@ -129,9 +130,12 @@ def scan_target(target: Path, custom_rules: list[dict] | None = None) -> tuple[l
     for path in sorted(target.rglob("*")):
         if any(part in IGNORE_DIRS for part in path.parts):
             continue
-        if path.is_file():
+        if path.is_file() and path.name != LOCKFILE_NAME:
             files_scanned += 1
             findings.extend(scan_file(path, custom_rules))
+
+    if (target / LOCKFILE_NAME).is_file():
+        findings.extend(verify_lockfile(target))
 
     findings.sort(key=lambda f: (-int(f.severity), f.file_path, f.line or 0, f.rule_id))
     return findings, files_scanned
