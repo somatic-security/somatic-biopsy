@@ -16,11 +16,14 @@ jobs:
     steps:
       - name: Checkout repository (SHA-256 compatible)
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git init --object-format=sha256 .
-          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
-          git fetch --depth=1 origin "${{ github.ref }}"
+          git init -b main --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_REF}"
           git checkout FETCH_HEAD
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
 
       - name: Set up Python
         uses: actions/setup-python@v5
