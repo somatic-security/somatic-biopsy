@@ -51,7 +51,7 @@ def _apply_custom_rules(path: Path, custom_rules: list[dict]) -> list[Finding]:
         globs = rule.get("file_patterns", ["*"])
         if not any(path.match(g) for g in globs):
             continue
-        regex = re.compile(rule["pattern"], re.I)
+        regex = re.compile(rule["pattern"], re.IGNORECASE)
         for idx, line in enumerate(text.splitlines(), start=1):
             m = regex.search(line)
             if m:

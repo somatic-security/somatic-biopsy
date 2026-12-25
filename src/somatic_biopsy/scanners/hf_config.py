@@ -5,7 +5,10 @@ import re
 from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
-from somatic_biopsy.scanners.gguf import JINJA_SSTI_PATTERNS, TEMPLATE_INJECTION_PATTERNS
+from somatic_biopsy.scanners.gguf import (
+    JINJA_SSTI_PATTERNS,
+    TEMPLATE_INJECTION_PATTERNS,
+)
 
 CROSS_REPO_AUTO_MAP_RE = re.compile(r"^[^/\s]+/[^/\s]+--")
 

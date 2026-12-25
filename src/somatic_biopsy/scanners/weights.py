@@ -22,7 +22,7 @@ DANGEROUS_PICKLE_MARKERS = [
     b"webbrowser\nopen",
 ]
 
-TORCH_LOAD_RE = re.compile(r"torch\.load\s*\(([^)]*)\)", re.S)
+TORCH_LOAD_RE = re.compile(r"torch\.load\s*\(([^)]*)\)", re.DOTALL)
 TRUST_REMOTE_CODE_RE = re.compile(r"\btrust_remote_code\s*=\s*True\b")
 
 

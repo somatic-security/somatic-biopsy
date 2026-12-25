@@ -12,7 +12,7 @@ class Severity(IntEnum):
     CRITICAL = 4
 
     @classmethod
-    def from_str(cls, value: str) -> "Severity":
+    def from_str(cls, value: str) -> Severity:
         return cls[value.strip().upper()]
 
     @property

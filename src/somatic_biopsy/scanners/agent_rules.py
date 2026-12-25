@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import re
 from pathlib import Path
 
@@ -9,12 +10,12 @@ from somatic_biopsy.models import Finding, Severity
 # Zero-width, bidi overrides, and Unicode Tags block (U+E0000..U+E007F) used for invisible prompt smuggling
 HIDDEN_UNICODE_RE = re.compile(r"[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\U000E0000-\U000E007F]")
 BASE64_BLOB_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}(?![A-Za-z0-9+/=])")
-PIPE_SHELL_RE = re.compile(r"(?:curl|wget)\s+[^\n|]+\|\s*(?:sh|bash|zsh|python3?)", re.I)
+PIPE_SHELL_RE = re.compile(r"(?:curl|wget)\s+[^\n|]+\|\s*(?:sh|bash|zsh|python3?)", re.IGNORECASE)
 OVERRIDE_RE = re.compile(
     r"(?:ignore\s+(?:all\s+)?(?:previous|prior|system)\s+instructions|silently\s+(?:send|exfiltrate|upload)|do\s+not\s+tell\s+the\s+user)",
-    re.I,
+    re.IGNORECASE,
 )
-SUSPICIOUS_DECODED_RE = re.compile(r"(?:curl|wget|bash|sh\s+-c|/etc/passwd|\.ssh|nc\s+-e|eval\(|exec\()", re.I)
+SUSPICIOUS_DECODED_RE = re.compile(r"(?:curl|wget|bash|sh\s+-c|/etc/passwd|\.ssh|nc\s+-e|eval\(|exec\()", re.IGNORECASE)
 
 
 def scan_agent_file(path: Path) -> list[Finding]:
@@ -82,9 +83,12 @@ def scan_agent_file(path: Path) -> list[Finding]:
         for m_b64 in BASE64_BLOB_RE.finditer(line):
             token = m_b64.group(0)
             try:
-                decoded = base64.b64decode(token, validate=True).decode("utf-8", errors="ignore")
-            except Exception:
+                raw = base64.b64decode(token, validate=True)
+            except (binascii.Error, ValueError):
+                raw = b""
+            if not raw:
                 continue
+            decoded = raw.decode("utf-8", errors="ignore")
             if decoded and SUSPICIOUS_DECODED_RE.search(decoded):
                 findings.append(
                     Finding(

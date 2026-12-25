@@ -14,7 +14,7 @@ SECRET_PATTERNS = [
     (re.compile(r"AIza[0-9A-Za-z_-]{30,}"), "Google API key"),
 ]
 
-SHELL_META_RE = re.compile(r"(?:\|\s*(?:sh|bash|zsh)|&&|;|`[^`]+`|\$\([^)]+\)|curl\s+.*\|)", re.I)
+SHELL_META_RE = re.compile(r"(?:\|\s*(?:sh|bash|zsh)|&&|;|`[^`]+`|\$\([^)]+\)|curl\s+.*\|)", re.IGNORECASE)
 BROAD_PATHS = {"/", "~", "$HOME", "/etc", "/root", "~/.ssh", "/var/run/docker.sock"}
 PINNED_PKG_RE = re.compile(r"@\d+\.\d+|==\d+\.\d+")
 

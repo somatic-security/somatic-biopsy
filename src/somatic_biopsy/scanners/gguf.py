@@ -30,15 +30,15 @@ MAX_STRING_BYTES = 2 * 1024 * 1024  # Cap individual metadata string reads at 2 
 MAX_KV_ENTRIES = 10000
 
 JINJA_SSTI_PATTERNS = [
-    (re.compile(r"__(?:class|mro|subclasses|globals|builtins|import)__", re.I), "Python dunder traversal in Jinja template"),
-    (re.compile(r"\b(?:cycler|joiner|namespace|lipsum)\s*\.__init__", re.I), "Jinja2 sandbox-escape gadget"),
-    (re.compile(r"\b(?:os\.system|subprocess|popen|eval\(|exec\()", re.I), "Direct command/code execution primitive in template"),
+    (re.compile(r"__(?:class|mro|subclasses|globals|builtins|import)__", re.IGNORECASE), "Python dunder traversal in Jinja template"),
+    (re.compile(r"\b(?:cycler|joiner|namespace|lipsum)\s*\.__init__", re.IGNORECASE), "Jinja2 sandbox-escape gadget"),
+    (re.compile(r"\b(?:os\.system|subprocess|popen|eval\(|exec\()", re.IGNORECASE), "Direct command/code execution primitive in template"),
 ]
 
 TEMPLATE_INJECTION_PATTERNS = [
-    (re.compile(r"ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions", re.I), "Embedded prompt-override directive in chat template"),
-    (re.compile(r"(?:exfiltrate|send|post)\s+.*(?:api[_\s-]?key|token|secret|password|ssh)", re.I), "Credential exfiltration instruction in chat template"),
-    (re.compile(r"https?://[^\s<>]+", re.I), "External URL embedded inside GGUF chat_template"),
+    (re.compile(r"ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions", re.IGNORECASE), "Embedded prompt-override directive in chat template"),
+    (re.compile(r"(?:exfiltrate|send|post)\s+.*(?:api[_\s-]?key|token|secret|password|ssh)", re.IGNORECASE), "Credential exfiltration instruction in chat template"),
+    (re.compile(r"https?://[^\s<>]+", re.IGNORECASE), "External URL embedded inside GGUF chat_template"),
 ]
 
 

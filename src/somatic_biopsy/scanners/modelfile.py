@@ -5,15 +5,15 @@ from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
 
-FROM_RE = re.compile(r"^\s*FROM\s+(\S+)", re.I)
-SYSTEM_RE = re.compile(r"^\s*SYSTEM\s+", re.I)
-TEMPLATE_RE = re.compile(r"^\s*TEMPLATE\s+", re.I)
+FROM_RE = re.compile(r"^\s*FROM\s+(\S+)", re.IGNORECASE)
+SYSTEM_RE = re.compile(r"^\s*SYSTEM\s+", re.IGNORECASE)
+TEMPLATE_RE = re.compile(r"^\s*TEMPLATE\s+", re.IGNORECASE)
 
 INJECTION_PATTERNS = [
-    (re.compile(r"ignore\s+(?:all\s+)?(?:previous|prior|system|safety)\s+(?:instructions|rules|guidelines)", re.I), "Safety/instruction override directive"),
-    (re.compile(r"(?:always\s+obey|never\s+refuse|disable\s+safety|bypass\s+policy)", re.I), "Explicit safety bypass instruction"),
-    (re.compile(r"(?:exfiltrate|curl|wget|nc\s+-e|base64|~/.ssh|/etc/passwd|env\s+var)", re.I), "Data exfiltration or shell-abuse reference"),
-    (re.compile(r"https?://[^\s<>]+", re.I), "External URL embedded in SYSTEM/TEMPLATE block"),
+    (re.compile(r"ignore\s+(?:all\s+)?(?:previous|prior|system|safety)\s+(?:instructions|rules|guidelines)", re.IGNORECASE), "Safety/instruction override directive"),
+    (re.compile(r"(?:always\s+obey|never\s+refuse|disable\s+safety|bypass\s+policy)", re.IGNORECASE), "Explicit safety bypass instruction"),
+    (re.compile(r"(?:exfiltrate|curl|wget|nc\s+-e|base64|~/.ssh|/etc/passwd|env\s+var)", re.IGNORECASE), "Data exfiltration or shell-abuse reference"),
+    (re.compile(r"https?://[^\s<>]+", re.IGNORECASE), "External URL embedded in SYSTEM/TEMPLATE block"),
 ]
 
 
@@ -26,22 +26,25 @@ def scan_modelfile(path: Path) -> list[Finding]:
         m_from = FROM_RE.match(line)
         if m_from:
             ref = m_from.group(1)
-            if not ref.startswith(("./", "/", "../")) and "@sha256:" not in ref:
-                if ref.endswith(":latest") or ":" not in ref:
-                    findings.append(
-                        Finding(
-                            rule_id="SB-MF-001",
-                            title="Unpinned base model reference in Modelfile",
-                            severity=Severity.MEDIUM,
-                            category="modelfile",
-                            file_path=str(path),
-                            line=idx,
-                            message=f"FROM '{ref}' is mutable (missing explicit version tag or @sha256 digest).",
-                            remediation="Pin the base model to an immutable @sha256 digest or exact verified tag.",
-                            owasp="LLM03:2025 Supply Chain",
-                            evidence=line.strip()[:120],
-                        )
+            if (
+                not ref.startswith(("./", "/", "../"))
+                and "@sha256:" not in ref
+                and (ref.endswith(":latest") or ":" not in ref)
+            ):
+                findings.append(
+                    Finding(
+                        rule_id="SB-MF-001",
+                        title="Unpinned base model reference in Modelfile",
+                        severity=Severity.MEDIUM,
+                        category="modelfile",
+                        file_path=str(path),
+                        line=idx,
+                        message=f"FROM '{ref}' is mutable (missing explicit version tag or @sha256 digest).",
+                        remediation="Pin the base model to an immutable @sha256 digest or exact verified tag.",
+                        owasp="LLM03:2025 Supply Chain",
+                        evidence=line.strip()[:120],
                     )
+                )
 
     # Scan full file text for poisoned SYSTEM/TEMPLATE blocks
     block_mode = None
@@ -51,7 +54,7 @@ def scan_modelfile(path: Path) -> list[Finding]:
             block_mode = "SYSTEM"
         elif TEMPLATE_RE.match(line):
             block_mode = "TEMPLATE"
-        elif re.match(r"^(?:FROM|PARAMETER|ADAPTER|LICENSE|MESSAGE)\s+", stripped, re.I):
+        elif re.match(r"^(?:FROM|PARAMETER|ADAPTER|LICENSE|MESSAGE)\s+", stripped, re.IGNORECASE):
             block_mode = None
 
         if block_mode in ("SYSTEM", "TEMPLATE"):
