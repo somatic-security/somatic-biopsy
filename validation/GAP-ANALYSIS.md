@@ -108,11 +108,35 @@ servers, and models with hashes — the artifact an approval workflow
 consumes. Mostly packaging of G5.
 Test: `ast09-inventory-output` (harness-level).
 
+### G9. Slopsquatting / hallucinated packages (AST02) — Implemented
+Inspect install commands (`pip install`, `npm install`, `npx`, `uvx`) in
+agent instruction files and shell scripts. Flag Damerau-Levenshtein
+edit-distance typosquats/slopsquats and known AI-hallucinated package
+names (`SB-PKG-001`, High) plus unpinned installs (`SB-PKG-002`, Medium).
+Test: `g9-slopsquat-package`.
+
+### G10. Adapter / LoRA provenance (LLM03 / AST02 / AST07) — Implemented
+Extend `biopsy pin` lockfile sensitive-drift tracking to `.safetensors`
+and `adapter_config.json`; flag unpinned `ADAPTER` directives in
+Modelfiles, unpinned `adapter_config.json` (`SB-ADP-001`), and unpinned
+`PeftModel.from_pretrained` / `.load_adapter` calls (`SB-ADP-002`).
+Test: `g10-unpinned-adapter`.
+
+### G11. Tokenizer tampering beyond `chat_template` (LLM01 / LLM03) — Implemented
+Inspect `tokenizer.json` (`added_tokens`, `added_tokens_decoder`,
+`normalizer` Replace rules) and GGUF `tokenizer.ggml.tokens` arrays for
+smuggled hidden Unicode (`SB-TOK-001`), injected/oversized special tokens
+(`SB-TOK-002`), and conflicting token IDs or role-rewriting normalizers
+(`SB-TOK-003`).
+Test: `g11-tokenizer-tampering`.
+
 ### Explicitly out of scope
-AST06 isolation/sandboxing, registry-side provenance/signing
-verification (AST02 server half), runtime behavior monitoring. State
-these on the site next to the AST mapping table so coverage claims stay
-honest.
+- **AST06** isolation/sandboxing
+- **AST02 (server half)** registry-side provenance/signing verification
+- **Runtime behavior monitoring**
+- **G12 — Dataset / RAG corpus poisoning** (training/retrieval corpus integrity is outside static pre-execution artifact scanning)
+
+State these plainly on the site next to the AST mapping table so coverage claims stay honest.
 
 ## Acceptance criteria
 

@@ -354,6 +354,41 @@
       "notes": "Precision control for G1 bundled-code rules.",
       "path": "fixtures/clean/clean-bundled-python",
       "status": "current"
+    },
+    {
+      "ast": [
+        "AST02"
+      ],
+      "expect": "flag",
+      "gap": "G9",
+      "id": "g9-slopsquat-package",
+      "min_severity": "high",
+      "path": "fixtures/current/g9-slopsquat-package",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST02",
+        "AST07"
+      ],
+      "expect": "flag",
+      "gap": "G10",
+      "id": "g10-unpinned-adapter",
+      "min_severity": "high",
+      "path": "fixtures/current/g10-unpinned-adapter",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST01",
+        "AST08"
+      ],
+      "expect": "flag",
+      "gap": "G11",
+      "id": "g11-tokenizer-tampering",
+      "min_severity": "high",
+      "path": "fixtures/current/g11-tokenizer-tampering",
+      "status": "current"
     }
   ],
   "version": "1.0"
