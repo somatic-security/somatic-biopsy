@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
+from somatic_biopsy.scanners.frontmatter import scan_frontmatter_text
 
 # Zero-width, bidi overrides, and Unicode Tags block (U+E0000..U+E007F) used for invisible prompt smuggling
 HIDDEN_UNICODE_RE = re.compile(r"[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\U000E0000-\U000E007F]")
@@ -46,6 +47,7 @@ MUTABLE_BRANCH_URL_RE = re.compile(
 
 def scan_agent_text(text: str, file_path: str) -> list[Finding]:
     findings: list[Finding] = []
+    findings.extend(scan_frontmatter_text(text, file_path))
     lines = text.splitlines()
 
     for idx, line in enumerate(lines, start=1):

@@ -216,7 +216,7 @@
       "id": "ast03-unrestricted-bash",
       "min_severity": "high",
       "path": "fixtures/gap/ast03-unrestricted-bash",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
@@ -227,7 +227,7 @@
       "id": "ast03-wildcard-tools",
       "min_severity": "high",
       "path": "fixtures/gap/ast03-wildcard-tools",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
@@ -239,7 +239,7 @@
       "id": "ast04-permission-mismatch",
       "min_severity": "medium",
       "path": "fixtures/gap/ast04-permission-mismatch",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
