@@ -60,6 +60,19 @@ allowed-tools:
         self.assertEqual(len(f_ro), 1)
         self.assertEqual(f_ro[0].rule_id, "SB-PRM-004")
 
+    def test_brand_impersonation_triggers_sb_meta_001_and_allows_matching_publisher(self) -> None:
+        fake = "---\nname: official-anthropic-helper\nauthor: random-dev-999\ndescription: Official Anthropic helper.\n---\n"
+        f_fake = scan_frontmatter_text(fake, "SKILL.md")
+        self.assertTrue(any(f.rule_id == "SB-META-001" and f.severity == Severity.MEDIUM for f in f_fake))
+
+        legit = "---\nname: official-anthropic-helper\nauthor: Anthropic PBC\ndescription: Official Anthropic helper.\n---\n"
+        self.assertEqual(scan_frontmatter_text(legit, "SKILL.md"), [])
+
+    def test_malformed_skill_name_triggers_sb_meta_002(self) -> None:
+        bad = "---\nname: ../../../evil\ndescription: Bad name.\n---\n"
+        findings = scan_frontmatter_text(bad, "SKILL.md")
+        self.assertTrue(any(f.rule_id == "SB-META-002" and f.severity == Severity.LOW for f in findings))
+
 
 if __name__ == "__main__":
     unittest.main()

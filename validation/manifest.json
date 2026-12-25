@@ -250,7 +250,7 @@
       "id": "ast04-brand-impersonation",
       "min_severity": "medium",
       "path": "fixtures/gap/ast04-brand-impersonation",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [
@@ -261,7 +261,7 @@
       "id": "ast04-frontmatter-unicode",
       "min_severity": "high",
       "path": "fixtures/gap/ast04-frontmatter-unicode",
-      "status": "gap"
+      "status": "current"
     },
     {
       "ast": [

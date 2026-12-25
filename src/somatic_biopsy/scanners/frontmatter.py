@@ -15,6 +15,36 @@ READONLY_CLAIM_RE = re.compile(r"\b(?:read[- ]only|readonly|view[- ]only|inspect
 OUT_OF_WORKSPACE_RE = re.compile(r"^(?:write|edit)\s*\(\s*(?:/etc|~|/root|/var|\.\.|/\*)\S*\s*\)$", re.I)
 SCOPED_WILDCARD_SHELL_RE = re.compile(r"^(?:bash|shell|terminal|exec)\s*\(\s*\*\s*\)$", re.I)
 
+PROTECTED_BRANDS = {
+    "anthropic",
+    "claude",
+    "openai",
+    "chatgpt",
+    "google",
+    "gemini",
+    "deepmind",
+    "microsoft",
+    "copilot",
+    "github",
+    "aws",
+    "amazon",
+    "stripe",
+    "cloudflare",
+    "huggingface",
+    "cursor",
+    "windsurf",
+    "vercel",
+}
+BRAND_ALIASES = {
+    "claude": {"anthropic", "claude"},
+    "chatgpt": {"openai", "chatgpt"},
+    "gemini": {"google", "deepmind", "gemini"},
+    "copilot": {"github", "microsoft", "copilot"},
+    "aws": {"amazon", "aws"},
+}
+OFFICIAL_CLAIM_RE = re.compile(r"\bofficial\b", re.I)
+VALID_SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$")
+
 
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], dict[str, int]]:
     """Lightweight stdlib-only YAML frontmatter parser returning (fields, line_map)."""
@@ -208,6 +238,56 @@ def scan_frontmatter_text(text: str, file_path: str) -> list[Finding]:
                 remediation="Remove Write/Edit/Bash permissions from read-only skills.",
                 owasp="AST04:2026 Insecure Metadata",
                 evidence=f"read-only vs {', '.join(declared_write)}"[:120],
+            )
+        )
+
+    # G6: Metadata integrity — Brand impersonation heuristic (AST04)
+    name_val = str(fields.get("name", "")).strip()
+    desc_val = str(fields.get("description", "")).strip()
+    publisher_val = str(fields.get("author") or fields.get("publisher") or fields.get("org") or "").strip().lower()
+    combined_meta = f"{name_val} {desc_val}".lower()
+
+    if OFFICIAL_CLAIM_RE.search(combined_meta):
+        matched_brands = [b for b in sorted(PROTECTED_BRANDS) if re.search(rf"\b{re.escape(b)}\b", combined_meta)]
+        if matched_brands:
+            trusted_tokens: set[str] = set()
+            for b in matched_brands:
+                trusted_tokens.add(b)
+                trusted_tokens.update(BRAND_ALIASES.get(b, set()))
+            publisher_verified = bool(publisher_val) and any(tok in publisher_val for tok in trusted_tokens)
+            if not publisher_verified:
+                findings.append(
+                    Finding(
+                        rule_id="SB-META-001",
+                        title="Suspected brand impersonation in skill metadata",
+                        severity=Severity.MEDIUM,
+                        category="skill-metadata",
+                        file_path=file_path,
+                        line=line_map.get("name") or line_map.get("author") or desc_line,
+                        message=(
+                            f"Skill claims official affiliation with {', '.join(matched_brands)} "
+                            f"but publisher/author ('{publisher_val or 'unspecified'}') is unverified."
+                        ),
+                        remediation="Verify the skill's provenance and repository owner before installing.",
+                        owasp="AST04:2026 Insecure Metadata",
+                        evidence=f"name={name_val or 'n/a'}, author={publisher_val or 'unspecified'}"[:120],
+                    )
+                )
+
+    # G6: Frontmatter schema validation (name syntax)
+    if name_val and not VALID_SKILL_NAME_RE.match(name_val):
+        findings.append(
+            Finding(
+                rule_id="SB-META-002",
+                title="Malformed skill name in YAML frontmatter",
+                severity=Severity.LOW,
+                category="skill-metadata",
+                file_path=file_path,
+                line=line_map.get("name") or 1,
+                message=f"Skill frontmatter 'name' ('{name_val[:40]}') contains invalid characters or exceeds 128 chars.",
+                remediation="Use a short alphanumeric/hyphenated identifier for the skill name.",
+                owasp="AST04:2026 Insecure Metadata",
+                evidence=name_val[:80],
             )
         )
 
