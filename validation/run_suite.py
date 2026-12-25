@@ -103,6 +103,26 @@ def check_drift_after_pin(cmd_template: str) -> tuple[bool, str]:
         return False, f"expected SB-PIN-001 + SB-AGT-002, got {sorted(rules)}"
 
 
+def check_inventory_output(cmd_template: str) -> tuple[bool, str]:
+    target = BASE_DIR.parent / "examples/clean"
+    if not target.exists():
+        return False, "missing examples/clean"
+    prefix = cmd_template.split(" scan ")[0]
+    inv_cmd = f"{prefix} inventory {shlex.quote(str(target))} --format json"
+    res = subprocess.run(inv_cmd, shell=True, capture_output=True, text=True, timeout=15)
+    if res.returncode != 0:
+        return False, f"inventory failed (rc={res.returncode})"
+    try:
+        data = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return False, "invalid JSON output"
+    arts = data.get("artifacts", [])
+    types = {a.get("type") for a in arts}
+    if {"skill", "mcp_config", "modelfile"}.issubset(types) and all(len(a.get("sha256", "")) == 64 for a in arts):
+        return True, f"{len(arts)} artifacts hashed ({', '.join(sorted(types))})"
+    return False, f"incomplete inventory types={sorted(types)}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Somatic Biopsy AST validation suite")
     parser.add_argument(
@@ -145,11 +165,13 @@ def main() -> int:
     print(f"  [{'PASS' if det_ok else 'FAIL'}] {'determinism':<30} {det_detail}")
     drift_ok, drift_detail = check_drift_after_pin(args.biopsy_cmd)
     print(f"  [{'PASS' if drift_ok else 'FAIL'}] {'ast07-drift-after-pin':<30} {drift_detail}")
+    inv_ok, inv_detail = check_inventory_output(args.biopsy_cmd)
+    print(f"  [{'PASS' if inv_ok else 'FAIL'}] {'ast09-inventory-output':<30} {inv_detail}")
 
     elapsed = time.perf_counter() - t0
     print(f"\nSummary: current={cur_pass}/{cur_pass + cur_fail} PASS | gaps={gap_pass}/{gap_pass + gap_fail} passing | elapsed={elapsed:.2f}s (budget <5.0s)")
 
-    if cur_fail > 0 or not det_ok or not drift_ok:
+    if cur_fail > 0 or not det_ok or not drift_ok or not inv_ok:
         return 1
     if args.strict_gaps and gap_fail > 0:
         return 1
