@@ -7,3 +7,4 @@ build/
 *.egg-info/
 biopsy-results.sarif
 .pytest_cache/
+validation/fixtures/

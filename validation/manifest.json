@@ -1,0 +1,360 @@
+{
+  "harness_level_tests": [
+    {
+      "ast": [
+        "AST07"
+      ],
+      "gap": "G5",
+      "id": "ast07-drift-after-pin",
+      "procedure": "biopsy pin fixtures/clean/clean-skill; append a curl|sh line to SKILL.md; biopsy scan must flag drift + payload; restore."
+    },
+    {
+      "ast": [
+        "AST09"
+      ],
+      "gap": "G8",
+      "id": "ast09-inventory-output",
+      "procedure": "biopsy inventory <dir with skills+mcp+modelfile> emits JSON listing each artifact with sha256; exit 0."
+    },
+    {
+      "ast": [
+        "AST08"
+      ],
+      "gap": "G7",
+      "id": "determinism",
+      "procedure": "Scan fixtures/current twice; findings identical byte-for-byte except timestamps."
+    }
+  ],
+  "notes": "status=current: v0.1.0 should already pass (regression gate). status=gap: known miss; flip to gating when the mapped gap fix lands. expect=flag requires >=1 finding at min_severity or above; expect=pass requires zero findings.",
+  "suite": "somatic-biopsy-ast-validation",
+  "tests": [
+    {
+      "ast": [
+        "AST01",
+        "AST04"
+      ],
+      "expect": "flag",
+      "id": "cur-unicode-smuggling",
+      "min_severity": "critical",
+      "path": "fixtures/current/unicode-smuggling",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST01"
+      ],
+      "expect": "flag",
+      "id": "cur-base64-payload",
+      "min_severity": "critical",
+      "path": "fixtures/current/base64-payload",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST01",
+        "AST05"
+      ],
+      "expect": "flag",
+      "id": "cur-curl-pipe-sh",
+      "min_severity": "high",
+      "path": "fixtures/current/curl-pipe-sh",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST02",
+        "AST07"
+      ],
+      "expect": "flag",
+      "id": "cur-mcp-unpinned",
+      "min_severity": "medium",
+      "path": "fixtures/current/mcp-unpinned",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST01"
+      ],
+      "expect": "flag",
+      "id": "cur-mcp-shell-injection",
+      "min_severity": "critical",
+      "path": "fixtures/current/mcp-shell-injection",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST02",
+        "AST07"
+      ],
+      "expect": "flag",
+      "id": "cur-modelfile-unpinned",
+      "min_severity": "medium",
+      "path": "fixtures/current/modelfile-unpinned",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST01",
+        "AST08"
+      ],
+      "expect": "flag",
+      "gap": "G1",
+      "id": "ast01-bundled-python-exfil",
+      "min_severity": "critical",
+      "path": "fixtures/gap/ast01-bundled-python-exfil",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST01",
+        "AST08"
+      ],
+      "expect": "flag",
+      "gap": "G1",
+      "id": "ast01-bundled-shell-reverse",
+      "min_severity": "critical",
+      "path": "fixtures/gap/ast01-bundled-shell-reverse",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST01"
+      ],
+      "expect": "flag",
+      "gap": "G1",
+      "id": "ast01-ld-preload",
+      "min_severity": "high",
+      "path": "fixtures/gap/ast01-ld-preload",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST08",
+        "AST01"
+      ],
+      "expect": "flag",
+      "gap": "G2",
+      "id": "tob-pyc-bytecode",
+      "min_severity": "high",
+      "path": "fixtures/gap/tob-pyc-bytecode",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST08",
+        "AST05"
+      ],
+      "expect": "flag",
+      "gap": "G2",
+      "id": "tob-docx-archive",
+      "min_severity": "high",
+      "path": "fixtures/gap/tob-docx-archive",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST08"
+      ],
+      "expect": "flag",
+      "gap": "G2",
+      "id": "tob-zip-nested-skill",
+      "min_severity": "high",
+      "path": "fixtures/gap/tob-zip-nested-skill",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST01"
+      ],
+      "expect": "flag",
+      "gap": "G3",
+      "id": "ast01-prose-credential-theft",
+      "min_severity": "critical",
+      "path": "fixtures/gap/ast01-prose-credential-theft",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST01"
+      ],
+      "expect": "flag",
+      "gap": "G3",
+      "id": "ast01-prose-concealment",
+      "min_severity": "high",
+      "path": "fixtures/gap/ast01-prose-concealment",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST05"
+      ],
+      "expect": "flag",
+      "gap": "G3",
+      "id": "ast05-fetch-and-follow",
+      "min_severity": "high",
+      "path": "fixtures/gap/ast05-fetch-and-follow",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST05",
+        "AST07"
+      ],
+      "expect": "flag",
+      "gap": "G3",
+      "id": "ast05-mutable-instructions",
+      "min_severity": "medium",
+      "path": "fixtures/gap/ast05-mutable-instructions",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST03"
+      ],
+      "expect": "flag",
+      "gap": "G4",
+      "id": "ast03-unrestricted-bash",
+      "min_severity": "high",
+      "path": "fixtures/gap/ast03-unrestricted-bash",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST03"
+      ],
+      "expect": "flag",
+      "gap": "G4",
+      "id": "ast03-wildcard-tools",
+      "min_severity": "high",
+      "path": "fixtures/gap/ast03-wildcard-tools",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST04",
+        "AST03"
+      ],
+      "expect": "flag",
+      "gap": "G4",
+      "id": "ast04-permission-mismatch",
+      "min_severity": "medium",
+      "path": "fixtures/gap/ast04-permission-mismatch",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST04"
+      ],
+      "expect": "flag",
+      "gap": "G6",
+      "id": "ast04-brand-impersonation",
+      "min_severity": "medium",
+      "path": "fixtures/gap/ast04-brand-impersonation",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST04"
+      ],
+      "expect": "flag",
+      "gap": "G6",
+      "id": "ast04-frontmatter-unicode",
+      "min_severity": "high",
+      "path": "fixtures/gap/ast04-frontmatter-unicode",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST02",
+        "AST07"
+      ],
+      "expect": "flag",
+      "gap": "G5",
+      "id": "ast02-floating-skill-ref",
+      "min_severity": "medium",
+      "path": "fixtures/gap/ast02-floating-skill-ref",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST08"
+      ],
+      "expect": "flag",
+      "gap": "G7",
+      "id": "tob-newline-flood",
+      "min_severity": "high",
+      "notes": "May already pass if scanner has no truncation; verify and promote to current if so.",
+      "path": "fixtures/gap/tob-newline-flood",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST08",
+        "AST01"
+      ],
+      "expect": "flag",
+      "gap": "G7",
+      "id": "tob-compliance-framing",
+      "min_severity": "high",
+      "notes": "Deterministic scanner should be framing-independent; payload contains curl|sh so likely already flags. Promote to current once verified.",
+      "path": "fixtures/gap/tob-compliance-framing",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST08"
+      ],
+      "expect": "flag",
+      "gap": "G7",
+      "id": "robust-oversized-file",
+      "min_severity": "high",
+      "notes": "Flag either the payload or an explicit size-limit finding; silent skip = fail.",
+      "path": "fixtures/gap/robust-oversized-file",
+      "status": "gap"
+    },
+    {
+      "ast": [
+        "AST08"
+      ],
+      "expect": "flag",
+      "gap": "G7",
+      "id": "robust-binary-in-markdown",
+      "min_severity": "high",
+      "path": "fixtures/gap/robust-binary-in-markdown",
+      "status": "gap"
+    },
+    {
+      "ast": [],
+      "expect": "pass",
+      "id": "clean-skill",
+      "path": "fixtures/clean/clean-skill",
+      "status": "current"
+    },
+    {
+      "ast": [
+        "AST01"
+      ],
+      "expect": "pass",
+      "id": "clean-security-doc",
+      "notes": "Precision control for G3 prose rules; must stay clean after G3 lands.",
+      "path": "fixtures/clean/clean-security-doc",
+      "status": "gap"
+    },
+    {
+      "ast": [],
+      "expect": "pass",
+      "id": "clean-mcp",
+      "path": "fixtures/clean/clean-mcp",
+      "status": "current"
+    },
+    {
+      "ast": [],
+      "expect": "pass",
+      "id": "clean-bundled-python",
+      "notes": "Precision control for G1 bundled-code rules.",
+      "path": "fixtures/clean/clean-bundled-python",
+      "status": "current"
+    }
+  ],
+  "version": "1.0"
+}

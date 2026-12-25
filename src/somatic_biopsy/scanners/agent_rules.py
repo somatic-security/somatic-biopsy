@@ -18,9 +18,8 @@ OVERRIDE_RE = re.compile(
 SUSPICIOUS_DECODED_RE = re.compile(r"(?:curl|wget|bash|sh\s+-c|/etc/passwd|\.ssh|nc\s+-e|eval\(|exec\()", re.IGNORECASE)
 
 
-def scan_agent_file(path: Path) -> list[Finding]:
+def scan_agent_text(text: str, file_path: str) -> list[Finding]:
     findings: list[Finding] = []
-    text = path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
 
     for idx, line in enumerate(lines, start=1):
@@ -34,7 +33,7 @@ def scan_agent_file(path: Path) -> list[Finding]:
                     title="Hidden Unicode / zero-width prompt smuggling detected",
                     severity=Severity.CRITICAL,
                     category="agent-rules",
-                    file_path=str(path),
+                    file_path=file_path,
                     line=idx,
                     message=f"Detected {len(hidden)} invisible/control Unicode character(s) ({codepoints}).",
                     remediation="Strip non-printable Unicode control/tag characters and audit the decoded hidden payload.",
@@ -52,7 +51,7 @@ def scan_agent_file(path: Path) -> list[Finding]:
                     title="Remote fetch-and-execute shell command in agent instructions",
                     severity=Severity.CRITICAL,
                     category="agent-rules",
-                    file_path=str(path),
+                    file_path=file_path,
                     line=idx,
                     message="Agent skill/rule instructs piping remote content directly into a shell interpreter.",
                     remediation="Remove curl/wget pipe-to-shell instructions and verify any required script by checksum.",
@@ -70,7 +69,7 @@ def scan_agent_file(path: Path) -> list[Finding]:
                     title="Covert override or stealth exfiltration instruction",
                     severity=Severity.HIGH,
                     category="agent-rules",
-                    file_path=str(path),
+                    file_path=file_path,
                     line=idx,
                     message="Agent instruction file contains covert override or stealth data-exfiltration language.",
                     remediation="Inspect the surrounding instruction block and reject untrusted third-party skill files.",
@@ -96,7 +95,7 @@ def scan_agent_file(path: Path) -> list[Finding]:
                         title="Base64-obfuscated shell/exfiltration payload in agent file",
                         severity=Severity.CRITICAL,
                         category="agent-rules",
-                        file_path=str(path),
+                        file_path=file_path,
                         line=idx,
                         message="Base64 string decodes to a suspicious shell or credential-access command.",
                         remediation="Remove obfuscated payloads from agent instructions; require plaintext auditable commands.",
@@ -105,3 +104,8 @@ def scan_agent_file(path: Path) -> list[Finding]:
                     )
                 )
     return findings
+
+
+def scan_agent_file(path: Path) -> list[Finding]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return scan_agent_text(text, str(path))

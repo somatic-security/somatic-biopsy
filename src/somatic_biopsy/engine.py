@@ -7,12 +7,17 @@ from pathlib import Path
 from somatic_biopsy.models import Finding, Severity
 from somatic_biopsy.scanners import (
     scan_agent_file,
+    scan_archive_file,
+    scan_bytecode_file,
+    scan_code_file,
     scan_gguf_file,
     scan_hf_config,
     scan_mcp_file,
     scan_modelfile,
     scan_weight_file,
 )
+from somatic_biopsy.scanners.archive import BYTECODE_EXTENSIONS
+from somatic_biopsy.scanners.code import CODE_EXTENSIONS
 
 IGNORE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache", "dist", "build"}
 
@@ -79,6 +84,9 @@ def load_custom_rules(rules_path: Path | None) -> list[dict]:
     return data.get("rules", []) if isinstance(data, dict) else []
 
 
+BINARY_SKIP_CUSTOM = {".gguf", ".pkl", ".pt", ".pth", ".bin", ".ckpt", ".pyc", ".pyo", ".zip", ".docx", ".tar", ".tgz", ".gz", ".bz2", ".xz"}
+
+
 def scan_file(path: Path, custom_rules: list[dict] | None = None) -> list[Finding]:
     name_lower = path.name.lower()
     suffix = path.suffix.lower()
@@ -86,8 +94,16 @@ def scan_file(path: Path, custom_rules: list[dict] | None = None) -> list[Findin
 
     if suffix == ".gguf":
         findings.extend(scan_gguf_file(path))
-    elif suffix in WEIGHT_EXTENSIONS or suffix == ".py":
+    elif suffix in WEIGHT_EXTENSIONS:
         findings.extend(scan_weight_file(path))
+    elif suffix in BYTECODE_EXTENSIONS:
+        findings.extend(scan_bytecode_file(path))
+    elif name_lower.endswith((".zip", ".docx", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".tar.xz")):
+        findings.extend(scan_archive_file(path))
+    elif suffix in CODE_EXTENSIONS:
+        if suffix == ".py":
+            findings.extend(scan_weight_file(path))
+        findings.extend(scan_code_file(path))
     elif name_lower == "modelfile" or name_lower.endswith(".modelfile") or name_lower.startswith("modelfile."):
         findings.extend(scan_modelfile(path))
     elif name_lower in MCP_FILENAMES or (suffix == ".json" and "mcp" in name_lower):
@@ -97,7 +113,7 @@ def scan_file(path: Path, custom_rules: list[dict] | None = None) -> list[Findin
     elif name_lower in AGENT_FILENAMES:
         findings.extend(scan_agent_file(path))
 
-    if custom_rules and suffix not in {".gguf", ".pkl", ".pt", ".pth", ".bin", ".ckpt"}:
+    if custom_rules and suffix not in BINARY_SKIP_CUSTOM:
         findings.extend(_apply_custom_rules(path, custom_rules))
 
     return findings
