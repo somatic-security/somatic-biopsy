@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
+from somatic_biopsy.scanners.packages import scan_packages_text
 
 CODE_EXTENSIONS = {".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts"}
 
@@ -49,6 +50,8 @@ NETWORK_EGRESS_RE = re.compile(
 def scan_code_text(text: str, file_path: str) -> list[Finding]:
     """Scan source code text (.py, .sh, .js, .ts) for malicious skill bundle behaviors."""
     findings: list[Finding] = []
+    if Path(file_path).suffix.lower() in {".sh", ".bash", ".zsh"}:
+        findings.extend(scan_packages_text(text, file_path))
     lines = text.splitlines()
 
     cred_line: int | None = None

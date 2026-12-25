@@ -7,6 +7,7 @@ from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
 from somatic_biopsy.scanners.frontmatter import scan_frontmatter_text
+from somatic_biopsy.scanners.packages import scan_packages_text
 
 MAX_AGENT_FILE_BYTES = 10 * 1024 * 1024  # 10 MiB explicit size-guard threshold (never silently skipped)
 
@@ -54,6 +55,7 @@ FLOATING_SKILL_REF_RE = re.compile(
 def scan_agent_text(text: str, file_path: str) -> list[Finding]:
     findings: list[Finding] = []
     findings.extend(scan_frontmatter_text(text, file_path))
+    findings.extend(scan_packages_text(text, file_path))
     lines = text.splitlines()
 
     for idx, line in enumerate(lines, start=1):
