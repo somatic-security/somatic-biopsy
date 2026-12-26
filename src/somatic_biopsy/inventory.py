@@ -75,7 +75,7 @@ def build_inventory(target: Path) -> dict[str, Any]:
         base = target
         root_resolved = target.resolve()
         candidates = []
-        for p in sorted(target.rglob("*")):
+        for p in sorted(target.rglob("*"), key=lambda path: path.relative_to(target).as_posix()):
             if p.is_symlink() or p.name == LOCKFILE_NAME:
                 continue
             if any(part in IGNORE_DIRS for part in p.relative_to(target).parts):

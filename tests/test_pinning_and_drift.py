@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import errno
 import io
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from somatic_biopsy.cli import main
 from somatic_biopsy.engine import scan_target
 from somatic_biopsy.models import Severity
+from somatic_biopsy.pin import create_lockfile
 
 
 class TestPinningAndDrift(unittest.TestCase):
@@ -62,6 +65,70 @@ class TestPinningAndDrift(unittest.TestCase):
 
     def test_pin_nonexistent_dir_returns_2(self) -> None:
         self.assertEqual(main(["pin", "/nonexistent/biopsy_pin_dir"]), 2)
+
+    def test_pin_rejects_symlinked_lockfile_without_overwriting_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bundle = base / "bundle"
+            bundle.mkdir()
+            (bundle / "SKILL.md").write_text("# Clean Skill\n", encoding="utf-8")
+
+            victim = base / "victim.txt"
+            victim.write_text("DO_NOT_OVERWRITE", encoding="utf-8")
+
+            lock_link = bundle / "biopsy.lock"
+            lock_link.symlink_to(victim)
+
+            with self.assertRaises(ValueError):
+                create_lockfile(bundle)
+            self.assertEqual(victim.read_text(encoding="utf-8"), "DO_NOT_OVERWRITE")
+
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                rc = main(["pin", str(bundle)])
+            self.assertEqual(rc, 2)
+            self.assertIn("symlink", stderr.getvalue().lower())
+            self.assertEqual(victim.read_text(encoding="utf-8"), "DO_NOT_OVERWRITE")
+
+    def test_pin_rejects_dangling_and_custom_output_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bundle = base / "bundle"
+            bundle.mkdir()
+            (bundle / "SKILL.md").write_text("# Clean Skill\n", encoding="utf-8")
+
+            dangling_target = base / "does_not_exist.lock"
+            (bundle / "biopsy.lock").symlink_to(dangling_target)
+
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                rc = main(["pin", str(bundle)])
+            self.assertEqual(rc, 2)
+            self.assertFalse(dangling_target.exists())
+
+            victim = base / "custom_victim.txt"
+            victim.write_text("KEEP_ME", encoding="utf-8")
+            custom_link = base / "custom.lock"
+            custom_link.symlink_to(victim)
+
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                rc = main(["pin", str(bundle), "--output", str(custom_link)])
+            self.assertEqual(rc, 2)
+            self.assertIn("symlink", stderr.getvalue().lower())
+            self.assertEqual(victim.read_text(encoding="utf-8"), "KEEP_ME")
+
+    def test_pin_converts_eloop_from_open_to_value_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "bundle"
+            bundle.mkdir()
+            (bundle / "SKILL.md").write_text("# Clean Skill\n", encoding="utf-8")
+
+            with (
+                patch("somatic_biopsy.pin.os.open", side_effect=OSError(errno.ELOOP, "Too many levels of symbolic links")),
+                self.assertRaises(ValueError),
+            ):
+                create_lockfile(bundle)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -87,6 +89,9 @@ def _iter_bundle_files(target_dir: Path) -> list[Path]:
 def create_lockfile(target_dir: Path, lockfile_path: Path | None = None) -> tuple[Path, dict[str, Any]]:
     """Hash all files in target_dir and write biopsy.lock."""
     out_path = lockfile_path or (target_dir / LOCKFILE_NAME)
+    if out_path.is_symlink():
+        raise ValueError(f"Refusing to write lockfile through symlink: {out_path}")
+
     entries: dict[str, dict[str, Any]] = {}
     for p in _iter_bundle_files(target_dir):
         rel = p.relative_to(target_dir).as_posix()
@@ -100,7 +105,16 @@ def create_lockfile(target_dir: Path, lockfile_path: Path | None = None) -> tupl
         "source": _detect_git_source(target_dir),
         "files": entries,
     }
-    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    content = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(out_path, flags, 0o666)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f"Refusing to write lockfile through symlink: {out_path}") from exc
+        raise
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(content)
     return out_path, payload
 
 
