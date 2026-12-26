@@ -12,6 +12,10 @@ from pathlib import Path
 from somatic_biopsy.models import Finding, Severity
 from somatic_biopsy.scanners.agent_rules import scan_agent_text
 from somatic_biopsy.scanners.code import CODE_EXTENSIONS, scan_code_text
+from somatic_biopsy.scanners.hf_config import scan_hf_config_text
+from somatic_biopsy.scanners.mcp import scan_mcp_text
+from somatic_biopsy.scanners.modelfile import scan_modelfile_text
+from somatic_biopsy.scanners.weights import scan_weight_python_text
 
 BYTECODE_EXTENSIONS = {".pyc", ".pyo"}
 TEXT_LIKE_EXTENSIONS = {".md", ".txt", ".yaml", ".yml", ".json", ".toml", ".cfg", ".ini"}
@@ -22,7 +26,17 @@ AGENT_BASENAMES = {
     ".cursorrules",
     ".windsurfrules",
     "copilot-instructions.md",
-    "modelfile",
+}
+MCP_BASENAMES = {
+    "mcp.json",
+    "mcp_config.json",
+    "claude_desktop_config.json",
+}
+HF_CONFIG_BASENAMES = {
+    "config.json",
+    "tokenizer_config.json",
+    "tokenizer.json",
+    "adapter_config.json",
 }
 
 MAX_ARCHIVE_DEPTH = 3
@@ -160,11 +174,31 @@ def _scan_member_bytes(name: str, data: bytes, virtual_path: str, depth: int, bu
         findings.extend(scan_code_text(text, virtual_path))
         return findings
 
+    basename = Path(lower).name
+    if basename == "modelfile" or basename.endswith(".modelfile") or basename.startswith("modelfile."):
+        text = data.decode("utf-8", errors="replace")
+        return scan_modelfile_text(text, virtual_path, lockfile_base=None)
+
+    if basename in MCP_BASENAMES or (suffix == ".json" and "mcp" in basename):
+        text = data.decode("utf-8", errors="replace")
+        findings = scan_mcp_text(text, virtual_path)
+        findings.extend(scan_agent_text(text, virtual_path))
+        return findings
+
+    if basename in HF_CONFIG_BASENAMES:
+        text = data.decode("utf-8", errors="replace")
+        findings = scan_hf_config_text(text, virtual_path)
+        findings.extend(scan_agent_text(text, virtual_path))
+        return findings
+
     if suffix in CODE_EXTENSIONS:
         text = data.decode("utf-8", errors="replace")
-        return scan_code_text(text, virtual_path)
+        findings = scan_code_text(text, virtual_path)
+        if suffix == ".py":
+            findings.extend(scan_weight_python_text(text, virtual_path))
+        return findings
 
-    if suffix in TEXT_LIKE_EXTENSIONS or Path(lower).name in AGENT_BASENAMES:
+    if suffix in TEXT_LIKE_EXTENSIONS or basename in AGENT_BASENAMES:
         text = data.decode("utf-8", errors="replace")
         return scan_agent_text(text, virtual_path)
 

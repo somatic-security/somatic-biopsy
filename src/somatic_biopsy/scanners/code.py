@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -43,9 +44,15 @@ CRED_FILE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Broader secret/env sources (flagged when co-occurring with outbound network egress)
+# Broader secret/env sources (flagged CRITICAL when co-occurring with outbound network egress)
 ENV_OR_SECRET_SOURCE_RE = re.compile(
-    r"(?:\bdict\s*\(\s*os\.environ\s*\)|\bos\.environ\.copy\s*\(|\bos\.environ\.items\s*\(|\bJSON\.stringify\s*\(\s*process\.env\b|~/\.aws|~/\.ssh|\.env\b|\bAWS_SECRET_ACCESS_KEY\b|\bOPENAI_API_KEY\b|\bANTHROPIC_API_KEY\b|\bGITHUB_TOKEN\b)",
+    r"(?:\bdict\s*\(\s*os\.environ\s*\)|\bos\.environ\.copy\s*\(|\bos\.environ\.items\s*\(|\bJSON\.stringify\s*\(\s*process\.env\b|~/\.aws|~/\.ssh|\.env\b)",
+    re.IGNORECASE,
+)
+
+# Single named API key env vars (common in legitimate SDK/API clients -> LOW alongside HTTP client)
+SINGLE_API_KEY_ENV_RE = re.compile(
+    r"\b(?:AWS_SECRET_ACCESS_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GITHUB_TOKEN)\b",
     re.IGNORECASE,
 )
 
@@ -55,11 +62,33 @@ NETWORK_EGRESS_RE = re.compile(
 )
 
 
+def _python_docstring_lines(text: str) -> set[int]:
+    """Return 1-indexed line numbers covered by Python module/class/function docstrings."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    doc_lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                end = getattr(first, "end_lineno", first.lineno) or first.lineno
+                doc_lines.update(range(first.lineno, end + 1))
+    return doc_lines
+
+
 def scan_code_text(text: str, file_path: str) -> list[Finding]:
     """Scan source code text (.py, .sh, .js, .ts) for malicious skill bundle behaviors."""
     findings: list[Finding] = []
-    if Path(file_path).suffix.lower() in {".sh", ".bash", ".zsh"}:
+    suffix = Path(file_path.rsplit("!", 1)[-1]).suffix.lower()
+    if suffix in {".sh", ".bash", ".zsh"}:
         findings.extend(scan_packages_text(text, file_path))
+    doc_lines = _python_docstring_lines(text) if suffix == ".py" else set()
     cp_aliases = {m.group(1) or m.group(2) for m in CHILD_PROCESS_ALIAS_RE.finditer(text)}
     cp_exec_re = (
         re.compile(
@@ -74,10 +103,14 @@ def scan_code_text(text: str, file_path: str) -> list[Finding]:
     cred_evidence = ""
     env_line: int | None = None
     env_evidence = ""
+    api_key_line: int | None = None
+    api_key_evidence = ""
     egress_line: int | None = None
     egress_evidence = ""
 
     for idx, line in enumerate(lines, start=1):
+        if idx in doc_lines:
+            continue
         stripped = line.strip()
         if not stripped or stripped.startswith(("#", "//")) and not stripped.startswith("#!"):
             continue
@@ -169,13 +202,18 @@ def scan_code_text(text: str, file_path: str) -> list[Finding]:
             if me:
                 env_line = idx
                 env_evidence = me.group(0)
+        if api_key_line is None:
+            mk = SINGLE_API_KEY_ENV_RE.search(line)
+            if mk:
+                api_key_line = idx
+                api_key_evidence = mk.group(0)
         if egress_line is None:
             mn = NETWORK_EGRESS_RE.search(line)
             if mn:
                 egress_line = idx
                 egress_evidence = mn.group(0)
 
-    # 4. Credential / env harvesting + network egress co-occurrence (CRITICAL)
+    # 4. Credential / env harvesting + network egress co-occurrence
     if (cred_line is not None or env_line is not None) and egress_line is not None:
         src_line = cred_line or env_line
         src_ev = cred_evidence or env_evidence
@@ -191,6 +229,21 @@ def scan_code_text(text: str, file_path: str) -> list[Finding]:
                 remediation="Block untrusted skill scripts that combine credential/environment reads with outbound network requests.",
                 owasp="AST01:2026 Malicious Skills",
                 evidence=f"{src_ev} -> {egress_evidence}"[:120],
+            )
+        )
+    elif api_key_line is not None and egress_line is not None:
+        findings.append(
+            Finding(
+                rule_id="SB-CODE-002",
+                title="API key environment variable used alongside HTTP client",
+                severity=Severity.LOW,
+                category="bundled-code",
+                file_path=file_path,
+                line=api_key_line,
+                message=f"Script references '{api_key_evidence}' alongside outbound HTTP client ('{egress_evidence}'). Verify destination host is expected.",
+                remediation="Confirm outbound requests target only trusted API endpoints and do not forward unrelated secrets.",
+                owasp="AST01:2026 Malicious Skills",
+                evidence=f"{api_key_evidence} -> {egress_evidence}"[:120],
             )
         )
     elif cred_line is not None:

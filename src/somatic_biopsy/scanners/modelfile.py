@@ -55,9 +55,9 @@ def _is_adapter_pinned_in_lockfile(modelfile_path: Path, adp_ref: str) -> bool:
     return False
 
 
-def scan_modelfile(path: Path) -> list[Finding]:
+def scan_modelfile_text(text: str, file_path: str, lockfile_base: Path | None = None) -> list[Finding]:
+    """Scan Modelfile text (including virtual archive member paths)."""
     findings: list[Finding] = []
-    text = path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
 
     for idx, line in enumerate(lines, start=1):
@@ -73,7 +73,7 @@ def scan_modelfile(path: Path) -> list[Finding]:
                     title="Unpinned base model reference in Modelfile",
                     severity=Severity.MEDIUM,
                     category="modelfile",
-                    file_path=str(path),
+                    file_path=file_path,
                     line=idx,
                     message=f"FROM '{ref}' is mutable (missing explicit version tag or @sha256 digest).",
                     remediation="Pin the base model to an immutable @sha256 digest or exact verified tag.",
@@ -87,7 +87,11 @@ def scan_modelfile(path: Path) -> list[Finding]:
             adp_ref = m_adp.group(1)
             has_digest = bool(_SHA256_DIGEST_SUFFIX_RE.search(adp_ref))
             is_local = adp_ref.startswith(("./", "/", "../"))
-            pinned_in_lock = is_local and _is_adapter_pinned_in_lockfile(path, adp_ref)
+            pinned_in_lock = (
+                is_local
+                and lockfile_base is not None
+                and _is_adapter_pinned_in_lockfile(lockfile_base / "Modelfile", adp_ref)
+            )
             if not has_digest and not pinned_in_lock:
                 sev = Severity.MEDIUM if is_local else Severity.HIGH
                 findings.append(
@@ -96,7 +100,7 @@ def scan_modelfile(path: Path) -> list[Finding]:
                         title="Unpinned LoRA/PEFT ADAPTER reference in Modelfile",
                         severity=sev,
                         category="adapter-provenance",
-                        file_path=str(path),
+                        file_path=file_path,
                         line=idx,
                         message=f"ADAPTER '{adp_ref}' is not pinned by @sha256 digest or biopsy.lock.",
                         remediation="Pin remote adapters with @sha256 or run `biopsy pin` to lock local .safetensors/.gguf adapters.",
@@ -129,7 +133,7 @@ def scan_modelfile(path: Path) -> list[Finding]:
                             title=f"Suspicious {block_mode} directive in Modelfile",
                             severity=sev,
                             category="modelfile",
-                            file_path=str(path),
+                            file_path=file_path,
                             line=idx,
                             message=f"{desc} detected inside Modelfile {block_mode} block.",
                             remediation=f"Audit and sanitize the {block_mode} prompt/template before building this Ollama model.",
@@ -140,3 +144,11 @@ def scan_modelfile(path: Path) -> list[Finding]:
             if line.count('"""') % 2 == 1:
                 in_triple_quotes = not in_triple_quotes
     return findings
+
+
+def scan_modelfile(path: Path) -> list[Finding]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return scan_modelfile_text(text, str(path), lockfile_base=path.parent)

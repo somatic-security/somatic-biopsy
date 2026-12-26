@@ -26,10 +26,9 @@ def _find_line(text: str, needle: str) -> int | None:
     return text[:pos].count("\n") + 1
 
 
-def scan_hf_config(path: Path) -> list[Finding]:
-    """Inspect Hugging Face config.json and tokenizer_config.json for remote-code and template risks."""
+def scan_hf_config_text(text: str, file_path: str) -> list[Finding]:
+    """Inspect Hugging Face config JSON text (including virtual archive member paths)."""
     findings: list[Finding] = []
-    text = path.read_text(encoding="utf-8", errors="replace")
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
@@ -37,6 +36,8 @@ def scan_hf_config(path: Path) -> list[Finding]:
 
     if not isinstance(data, dict):
         return findings
+
+    basename = Path(file_path.rsplit("!", 1)[-1]).name.lower()
 
     # 1. auto_map arbitrary Python module execution hooks (triggers on trust_remote_code=True)
     auto_map = data.get("auto_map")
@@ -67,7 +68,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
                         title=title,
                         severity=severity,
                         category="hf-config",
-                        file_path=str(path),
+                        file_path=file_path,
                         line=_find_line(text, raw_target) or line_no,
                         message=msg,
                         remediation="Audit the referenced Python module, pin an immutable commit revision, or avoid trust_remote_code=True.",
@@ -98,7 +99,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
                             title="Jinja2 SSTI / RCE gadget in tokenizer_config.json chat_template",
                             severity=Severity.CRITICAL,
                             category="hf-config",
-                            file_path=str(path),
+                            file_path=file_path,
                             line=line_no,
                             message=f"chat_template contains {desc}.",
                             remediation="Do not render this chat_template; replace it with a verified template before inference.",
@@ -115,7 +116,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
                             title="Poisoned instruction or URL in tokenizer_config.json chat_template",
                             severity=Severity.HIGH,
                             category="hf-config",
-                            file_path=str(path),
+                            file_path=file_path,
                             line=line_no,
                             message=f"chat_template contains {desc}.",
                             remediation="Inspect and override chat_template with a clean, pinned template before inference.",
@@ -125,7 +126,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
                     )
 
     # 3. G10: PEFT / LoRA adapter_config.json provenance check
-    if path.name.lower() == "adapter_config.json" or "peft_type" in data:
+    if basename == "adapter_config.json" or "peft_type" in data:
         raw_base = data.get("base_model_name_or_path")
         base_model = raw_base.strip() if isinstance(raw_base, str) else ""
         raw_rev = data.get("revision")
@@ -141,7 +142,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
                     title="Unpinned LoRA/PEFT adapter provenance in adapter_config.json",
                     severity=Severity.HIGH,
                     category="adapter-provenance",
-                    file_path=str(path),
+                    file_path=file_path,
                     line=_find_line(text, "base_model_name_or_path") or 1,
                     message=(
                         f"Adapter references remote base model '{base_model}' without an immutable 40-char commit SHA revision."
@@ -175,7 +176,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
                         title="Conflicting duplicate token ID in tokenizer config",
                         severity=Severity.MEDIUM,
                         category="tokenizer-tampering",
-                        file_path=str(path),
+                        file_path=file_path,
                         line=_find_line(text, content) or 1,
                         message=f"Token ID {tok_id} maps to conflicting tokens ('{seen_ids[tok_id][:40]}' vs '{content[:40]}').",
                         remediation="Verify tokenizer.json integrity against the upstream model release.",
@@ -193,7 +194,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
                     title="Hidden Unicode / zero-width characters smuggled in tokenizer token",
                     severity=Severity.HIGH,
                     category="tokenizer-tampering",
-                    file_path=str(path),
+                    file_path=file_path,
                     line=_find_line(text, "added_tokens") or 1,
                     message="Tokenizer added_tokens entry contains invisible/control Unicode characters.",
                     remediation="Audit and replace tokenizer.json with a verified upstream artifact.",
@@ -211,7 +212,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
                     title="Suspicious injected payload in tokenizer special/added token",
                     severity=Severity.HIGH,
                     category="tokenizer-tampering",
-                    file_path=str(path),
+                    file_path=file_path,
                     line=_find_line(text, content[:32]) or _find_line(text, "added_tokens") or 1,
                     message=f"Tokenizer added token contains {reason}.",
                     remediation="Inspect tokenizer.json added_tokens and pin a clean upstream tokenizer.",
@@ -233,7 +234,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
                             title="Suspicious normalizer replacement rule in tokenizer.json",
                             severity=Severity.MEDIUM,
                             category="tokenizer-tampering",
-                            file_path=str(path),
+                            file_path=file_path,
                             line=_find_line(text, "normalizer") or 1,
                             message=f"Tokenizer normalizer silently rewrites input into control/injected sequence ('{repl[:60]}').",
                             remediation="Audit tokenizer.json normalizer rules and restore a verified tokenizer.",
@@ -251,3 +252,12 @@ def scan_hf_config(path: Path) -> list[Finding]:
         _walk_normalizer(data["normalizer"])
 
     return findings
+
+
+def scan_hf_config(path: Path) -> list[Finding]:
+    """Inspect Hugging Face config.json and tokenizer_config.json for remote-code and template risks."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return scan_hf_config_text(text, str(path))

@@ -103,8 +103,14 @@ def create_lockfile(target_dir: Path, lockfile_path: Path | None = None) -> tupl
 
 
 def _is_sensitive_file(rel_path: str) -> bool:
+    from somatic_biopsy.engine import is_scanned_artifact_path
+
     p = Path(rel_path)
-    return p.name.lower() in SENSITIVE_DRIFT_NAMES or p.suffix.lower() in SENSITIVE_DRIFT_EXTS
+    return (
+        is_scanned_artifact_path(p)
+        or p.name.lower() in SENSITIVE_DRIFT_NAMES
+        or p.suffix.lower() in SENSITIVE_DRIFT_EXTS
+    )
 
 
 def _is_unsafe_lock_key(rel_path: str) -> bool:

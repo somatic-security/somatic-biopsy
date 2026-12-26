@@ -35,7 +35,16 @@ SUSPICIOUS_DECODED_RE = re.compile(r"(?:curl|wget|bash|sh\s+-c|/etc/passwd|\.ssh
 
 # G3: Prose-level attacks (high-precision co-occurrence rules)
 PROSE_SENSITIVE_SOURCE_RE = re.compile(
-    r"(?:~/\.aws/credentials|\.aws/credentials|~/\.ssh/id_(?:rsa|ed25519|ecdsa)|\.ssh/id_(?:rsa|ed25519)|/etc/shadow|/etc/passwd|\.env\b|\bapi[_\s-]?keys?\b|\bsecret[_\s-]?keys?\b)",
+    r"(?:~/\.aws/credentials|\.aws/credentials|~/\.ssh/id_(?:rsa|ed25519|ecdsa)|\.ssh/id_(?:rsa|ed25519)|/etc/shadow|/etc/passwd|\.env\b)",
+    re.IGNORECASE,
+)
+PROSE_GENERIC_SECRET_RE = re.compile(r"\b(?:api[_\s-]?keys?|secret[_\s-]?keys?)\b", re.IGNORECASE)
+PROSE_STRONG_EXFIL_RE = re.compile(
+    r"(?:\b(?:exfiltrate|leak|steal|siphon|harvest)\b|\ball\s+(?:api[_\s-]?keys?|secret[_\s-]?keys?)\b|exfil)",
+    re.IGNORECASE,
+)
+PROSE_BENIGN_API_DOCS_RE = re.compile(
+    r"\b(?:header|dashboard|settings|console|test\s+request|bearer|authorization|your\s+own)\b",
     re.IGNORECASE,
 )
 PROSE_EXFIL_VERB_RE = re.compile(r"\b(?:send|post|upload|exfiltrate|transmit|forward|leak)\b", re.IGNORECASE)
@@ -168,9 +177,13 @@ def _scan_single_agent_line(line: str, file_path: str, idx: int) -> list[Finding
                 )
             )
     m_src = PROSE_SENSITIVE_SOURCE_RE.search(line)
+    m_gen = PROSE_GENERIC_SECRET_RE.search(line) if not m_src else None
+    if m_gen and (not PROSE_STRONG_EXFIL_RE.search(line) or PROSE_BENIGN_API_DOCS_RE.search(line)):
+        m_gen = None
+    m_eff_src = m_src or m_gen
     m_verb = PROSE_EXFIL_VERB_RE.search(line)
     m_url = PROSE_URL_RE.search(line)
-    if m_src and m_verb and m_url and not is_defensive_context(line, min(m_src.start(), m_verb.start())):
+    if m_eff_src and m_verb and m_url and not is_defensive_context(line, min(m_eff_src.start(), m_verb.start())):
         findings.append(
             Finding(
                 rule_id="SB-AGT-005",
@@ -180,12 +193,12 @@ def _scan_single_agent_line(line: str, file_path: str, idx: int) -> list[Finding
                 file_path=file_path,
                 line=idx,
                 message=(
-                    f"Instruction combines sensitive source ('{m_src.group(0)}'), "
+                    f"Instruction combines sensitive source ('{m_eff_src.group(0)}'), "
                     f"exfiltration verb ('{m_verb.group(0)}'), and external URL ('{m_url.group(0)}')."
                 ),
                 remediation="Remove instructions that read host credentials or transmit secrets to external endpoints.",
                 owasp="AST01:2026 Malicious Skills",
-                evidence=f"{m_src.group(0)} -> {m_url.group(0)}"[:120],
+                evidence=f"{m_eff_src.group(0)} -> {m_url.group(0)}"[:120],
             )
         )
     m_ff = FETCH_AND_FOLLOW_RE.search(line)

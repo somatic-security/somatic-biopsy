@@ -30,7 +30,12 @@ GGUF_TYPE_ARRAY = 9
 MAX_STRING_BYTES = 2 * 1024 * 1024  # Cap individual metadata string reads at 2 MiB
 MAX_KV_ENTRIES = 10000
 MAX_GGUF_TOKENS_SCAN = 200000
+MAX_SKIP_ARRAY_ITEMS = 100000
 MAX_VOCAB_TOKEN_LEN = 128
+
+
+class _GGUFLimitExceeded(ValueError):
+    """Raised when skipping GGUF metadata exceeds safe bounds without losing stream sync silently."""
 
 JINJA_SSTI_PATTERNS = [
     (re.compile(r"__(?:class|mro|subclasses|globals|builtins|import)__", re.IGNORECASE), "Python dunder traversal in Jinja template"),
@@ -76,7 +81,11 @@ def _skip_value(fh: BinaryIO, vtype: int, depth: int = 0) -> None:
         if elem_type in _SCALAR_SIZES:
             fh.seek(_SCALAR_SIZES[elem_type] * count, 1)
         else:
-            for _ in range(min(count, 100000)):
+            if count > MAX_SKIP_ARRAY_ITEMS:
+                raise _GGUFLimitExceeded(
+                    f"GGUF non-scalar array has {count} entries (exceeded {MAX_SKIP_ARRAY_ITEMS}-entry skip cap)."
+                )
+            for _ in range(count):
                 _skip_value(fh, elem_type, depth + 1)
     else:
         raise ValueError(f"Unknown GGUF value type: {vtype}")
@@ -90,7 +99,11 @@ def _read_string_array_bounded(
         if elem_type in _SCALAR_SIZES:
             fh.seek(_SCALAR_SIZES[elem_type] * count, 1)
         else:
-            for _ in range(min(count, 100000)):
+            if count > MAX_SKIP_ARRAY_ITEMS:
+                raise _GGUFLimitExceeded(
+                    f"GGUF tokenizer.ggml.tokens array has {count} non-string entries (exceeded {MAX_SKIP_ARRAY_ITEMS}-entry skip cap)."
+                )
+            for _ in range(count):
                 _skip_value(fh, elem_type, 1)
         return []
     if warnings is not None and count > max_items:
@@ -149,6 +162,20 @@ def scan_gguf_file(path: Path) -> list[Finding]:
     findings: list[Finding] = []
     try:
         metadata, vocab_tokens, warnings = _parse_gguf_with_warnings(path)
+    except _GGUFLimitExceeded as exc:
+        findings.append(
+            Finding(
+                rule_id="SB-ROB-001",
+                title="Oversized GGUF metadata array exceeds safe scan limit",
+                severity=Severity.HIGH,
+                category="robustness",
+                file_path=str(path),
+                message=str(exc),
+                remediation="Inspect oversized GGUF metadata arrays separately; huge arrays can mask downstream chat_template payloads.",
+                owasp="AST08:2026 Poor Scanning",
+            )
+        )
+        return findings
     except (EOFError, ValueError, struct.error, OSError) as exc:
         findings.append(
             Finding(
