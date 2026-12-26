@@ -87,7 +87,11 @@ def main(argv: list[str] | None = None) -> int:
         if not args.target.exists() or not args.target.is_dir():
             print(f"Error: pin target must be an existing directory: {args.target}", file=sys.stderr)
             return 2
-        out_path, payload = create_lockfile(args.target, lockfile_path=args.output)
+        try:
+            out_path, payload = create_lockfile(args.target, lockfile_path=args.output)
+        except (OSError, ValueError) as exc:
+            print(f"Error: could not write lockfile: {exc}", file=sys.stderr)
+            return 2
         print(f"Pinned {len(payload['files'])} file(s) -> {out_path}")
         return 0
 
