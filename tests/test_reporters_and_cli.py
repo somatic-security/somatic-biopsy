@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -150,11 +151,16 @@ class TestReportersAndCLI(unittest.TestCase):
             self.assertTrue(any(f["rule_id"] == "SB-CUSTOM-001" for f in data["findings"]))
 
     def test_cli_version_flag(self) -> None:
+        pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.MULTILINE)
+        self.assertIsNotNone(match)
+        self.assertEqual(__version__, match.group(1))
+
         stdout = io.StringIO()
         with redirect_stdout(stdout), self.assertRaises(SystemExit) as cm:
             main(["--version"])
         self.assertEqual(cm.exception.code, 0)
-        self.assertIn(__version__, stdout.getvalue())
+        self.assertEqual(stdout.getvalue().strip(), f"somatic-biopsy {__version__}")
 
 
 if __name__ == "__main__":
