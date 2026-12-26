@@ -149,7 +149,7 @@ All tests use Python's standard-library `unittest` — no extra test dependencie
 
 ### Unit Test Suite
 
-Runs 174 tests across 22 test modules covering every scanner, custom rules, pinning/drift verification, inventory generation, SARIF/JSON/terminal reporters, CLI behavior, robustness guards, and adversarial edge cases:
+Runs 181 tests across 23 test modules covering every scanner, custom rules, pinning/drift verification, inventory generation, SARIF/JSON/terminal reporters, CLI behavior, robustness guards, and adversarial edge cases:
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
