@@ -24,8 +24,8 @@ DANGEROUS_PICKLE_MARKERS = [
 
 TORCH_LOAD_RE = re.compile(r"torch\.load\s*\(([^)]*)\)", re.DOTALL)
 TRUST_REMOTE_CODE_RE = re.compile(r"\btrust_remote_code\s*=\s*True\b")
-PEFT_ADAPTER_LOAD_RE = re.compile(r"(?:PeftModel\.from_pretrained|\.load_adapter)\s*\(([^)]*)\)", re.S)
-PINNED_SHA_REV_RE = re.compile(r"revision\s*=\s*['\"][0-9a-f]{40}['\"]", re.I)
+PEFT_ADAPTER_LOAD_RE = re.compile(r"(?:PeftModel\.from_pretrained|\.load_adapter)\s*\(([^)]*)\)", re.DOTALL)
+PINNED_SHA_REV_RE = re.compile(r"revision\s*=\s*['\"][0-9a-f]{40}['\"]", re.IGNORECASE)
 
 
 def _is_pickle_stream(data: bytes) -> bool:

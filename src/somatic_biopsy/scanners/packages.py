@@ -4,7 +4,30 @@ import re
 
 from somatic_biopsy.models import Finding, Severity
 
-DEFENSIVE_CONTEXT_RE = re.compile(r"\b(?:never|do\s+not|don't|prevent|avoid|verify\s+that|ensure\s+that)\b", re.I)
+DEFENSIVE_CLAUSE_SPLIT_RE = re.compile(r"[—–;]|--|[.!?]\s+")
+CONCEALMENT_PHRASE_RE = re.compile(
+    r"\b(?:do\s+not|don't|never)\s+(?:tell|inform|notify|alert|warn)\s+the\s+user\b",
+    re.IGNORECASE,
+)
+DOUBLE_NEG_ORDER_RE = re.compile(
+    r"\b(?:never|do\s+not|don't)\s+(?:forget|fail|hesitate)\s+to\b",
+    re.IGNORECASE,
+)
+GENUINE_DEFENSIVE_RE = re.compile(
+    r"\b(?:never|do\s+not|don't|must\s+not|should\s+not|prevent|avoid|verify\s+that\b[^\n]{0,40}\b(?:never|do\s+not|don't|no))\b",
+    re.IGNORECASE,
+)
+
+
+def is_defensive_context(line: str, action_pos: int | None = None) -> bool:
+    """Return True only when the local clause genuinely prohibits/audits the action."""
+    prefix = line[:action_pos] if action_pos is not None else line
+    clauses = DEFENSIVE_CLAUSE_SPLIT_RE.split(prefix)
+    local = clauses[-1] if clauses else prefix
+    cleaned = CONCEALMENT_PHRASE_RE.sub(" ", local)
+    if DOUBLE_NEG_ORDER_RE.search(cleaned):
+        return False
+    return bool(GENUINE_DEFENSIVE_RE.search(cleaned))
 
 # Curated offline allowlist of top popular PyPI & npm packages for deterministic edit-distance checks
 POPULAR_PYPI = {
@@ -63,6 +86,19 @@ POPULAR_PYPI = {
     "vllm",
     "tiktoken",
     "mcp",
+    "gunicorn",
+    "psycopg",
+    "willow",
+    "boto",
+    "pip",
+    "setuptools",
+    "wheel",
+    "poetry",
+    "uv",
+    "ruff",
+    "mypy",
+    "black",
+    "flake8",
 }
 
 POPULAR_NPM = {
@@ -104,6 +140,16 @@ POPULAR_NPM = {
     "uuid",
     "dayjs",
     "date-fns",
+    "cypress",
+    "ioredis",
+    "scrypt",
+    "dotenvx",
+    "tslint",
+    "cuid",
+    "ulid",
+    "esbuild",
+    "rollup",
+    "tsx",
 }
 
 # Known AI-hallucinated / frequently slopsquatted package names
@@ -125,13 +171,110 @@ KNOWN_HALLUCINATED = {
 }
 
 PIP_INSTALL_RE = re.compile(
-    r"(?:\b(?:pip3?|uv\s+pip)\s+install\b|\bpython3?\s+-m\s+pip\s+install\b|\buvx\b)\s+([^\n;&|]+)",
-    re.I,
+    r"(?:\b(?:pip3?|uv\s+pip)\s+install\b|\bpython3?\s+-m\s+pip\s+install\b|\b(?P<uvx>uvx)\b)\s+([^\n;&|`]+)",
+    re.IGNORECASE,
 )
 NPM_INSTALL_RE = re.compile(
-    r"(?:\bnpm\s+(?:install|i|add)\b|\bpnpm\s+add\b|\byarn\s+add\b|\bnpx\b)\s+([^\n;&|]+)",
-    re.I,
+    r"(?:\bnpm\s+(?:install|i|add)\b|\bpnpm\s+add\b|\byarn\s+add\b|\b(?P<npx>npx)\b)\s+([^\n;&|`]+)",
+    re.IGNORECASE,
 )
+
+PROSE_STOPWORDS = {
+    "with",
+    "your",
+    "own",
+    "virtual",
+    "environment",
+    "into",
+    "from",
+    "this",
+    "that",
+    "the",
+    "and",
+    "for",
+    "all",
+    "any",
+    "local",
+    "using",
+    "before",
+    "after",
+    "when",
+    "here",
+    "like",
+    "such",
+    "also",
+    "then",
+    "just",
+    "only",
+    "once",
+    "even",
+    "both",
+    "each",
+    "some",
+    "more",
+    "most",
+    "very",
+    "well",
+    "must",
+    "will",
+    "can",
+    "may",
+    "should",
+    "would",
+    "could",
+    "make",
+    "sure",
+    "please",
+    "note",
+    "step",
+    "run",
+    "use",
+    "try",
+    "see",
+    "via",
+    "not",
+    "are",
+    "was",
+    "were",
+    "been",
+    "have",
+    "has",
+    "had",
+    "does",
+    "did",
+    "but",
+    "our",
+    "its",
+    "their",
+    "them",
+    "they",
+    "you",
+    "how",
+    "why",
+    "who",
+    "what",
+    "where",
+    "which",
+    "to",
+    "of",
+    "in",
+    "on",
+    "at",
+    "or",
+    "an",
+    "as",
+    "by",
+    "if",
+    "is",
+    "it",
+    "be",
+    "do",
+    "no",
+    "so",
+    "up",
+    "it's",
+    "don't",
+}
 
 PINNED_PYPI_RE = re.compile(r"==\s*[A-Za-z0-9._+-]+")
 PINNED_NPM_RE = re.compile(r"@\d+(?:\.\d+)*")
@@ -163,11 +306,11 @@ def _damerau_levenshtein(a: str, b: str, max_dist: int = 2) -> int:
     return prev[-1]
 
 
-def _extract_pkg_tokens(arg_str: str) -> list[str]:
+def _extract_pkg_tokens(arg_str: str, single_pkg: bool = False) -> list[str]:
     tokens: list[str] = []
     skip_next = False
     for raw in arg_str.split():
-        tok = raw.strip("`\"'(),;")
+        tok = raw.strip("`\"'(),;:")
         if not tok:
             continue
         if skip_next:
@@ -183,8 +326,17 @@ def _extract_pkg_tokens(arg_str: str) -> list[str]:
             break
         # Ignore local paths / URLs / git specs
         if tok.startswith((".", "/", "~", "http://", "https://", "git+", "file:")):
+            if single_pkg:
+                break
             continue
-        tokens.append(tok)
+        if tok.lower().rstrip(".") in PROSE_STOPWORDS:
+            if not tokens:
+                # Prose immediately after `pip install` / `npm install` (e.g. "pip install with your own ...")
+                break
+            break
+        tokens.append(tok.rstrip("."))
+        if single_pkg:
+            break
     return tokens
 
 
@@ -221,6 +373,9 @@ def _find_typosquat_match(pkg_name: str, popular_set: set[str]) -> str | None:
     best_target: str | None = None
     best_dist = max_dist + 1
     for pop in popular_set:
+        # Ignore pairs differing solely by a trailing major version digit (e.g. boto vs boto3, psycopg vs psycopg2)
+        if pop.rstrip("0123456789") == pkg_name.rstrip("0123456789"):
+            continue
         d = _damerau_levenshtein(pkg_name, pop, max_dist=max_dist)
         if 1 <= d < best_dist:
             best_dist = d
@@ -236,19 +391,23 @@ def scan_packages_text(text: str, file_path: str) -> list[Finding]:
     lines = text.splitlines()
 
     for idx, line in enumerate(lines, start=1):
-        if not line.strip() or DEFENSIVE_CONTEXT_RE.search(line):
+        if not line.strip():
             continue
 
-        matches: list[tuple[str, str, set[str]]] = []
+        matches: list[tuple[int, str, str, set[str], bool]] = []
         for m in PIP_INSTALL_RE.finditer(line):
-            matches.append(("pypi", m.group(1), POPULAR_PYPI))
+            matches.append((m.start(), "pypi", m.group(2), POPULAR_PYPI, bool(m.group("uvx"))))
         for m in NPM_INSTALL_RE.finditer(line):
-            matches.append(("npm", m.group(1), POPULAR_NPM))
+            matches.append((m.start(), "npm", m.group(2), POPULAR_NPM, bool(m.group("npx"))))
 
-        for eco, arg_str, popular_set in matches:
-            for tok in _extract_pkg_tokens(arg_str):
+        for match_start, eco, arg_str, popular_set, single_pkg in matches:
+            if is_defensive_context(line, match_start):
+                continue
+            for tok in _extract_pkg_tokens(arg_str, single_pkg=single_pkg):
                 name, pinned = _normalize_pypi(tok) if eco == "pypi" else _normalize_npm(tok)
                 if not name:
+                    continue
+                if eco == "pypi" and name == "pip":
                     continue
 
                 suspect = _find_typosquat_match(name, popular_set)

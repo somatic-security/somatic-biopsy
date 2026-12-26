@@ -9,41 +9,53 @@ from somatic_biopsy.scanners.packages import scan_packages_text
 CODE_EXTENSIONS = {".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts"}
 
 REVERSE_SHELL_PATTERNS = [
-    (re.compile(r"/dev/(?:tcp|udp)/[^\s/]+/\d+", re.I), "Bash /dev/tcp or /dev/udp reverse shell redirection"),
-    (re.compile(r"\b(?:nc|ncat|netcat)\b[^\n]*(?:\s-[ec]\s|\|\s*(?:/bin/)?(?:ba)?sh)", re.I), "Netcat reverse shell execution"),
-    (re.compile(r"\bmkfifo\b[^\n]*(?:nc|ncat|telnet|sh|bash)", re.I), "Named-pipe reverse shell construct"),
-    (re.compile(r"(?:curl|wget)\s+[^\n|]+\|\s*(?:sh|bash|zsh|python3?)", re.I), "Remote fetch-and-execute shell pipeline"),
-    (re.compile(r"\bpty\.spawn\s*\(\s*['\"](?:/bin/)?(?:ba)?sh['\"]", re.I), "Python PTY shell spawn"),
+    (re.compile(r"/dev/(?:tcp|udp)/[^\s/]+/\d+", re.IGNORECASE), "Bash /dev/tcp or /dev/udp reverse shell redirection"),
+    (re.compile(r"\b(?:nc|ncat|netcat)\b[^\n]*(?:\s-[ec]\s|\|\s*(?:/bin/)?(?:ba)?sh\b)", re.IGNORECASE), "Netcat reverse shell execution"),
+    (re.compile(r"\bmkfifo\b[^\n]*\b(?:nc|ncat|telnet|sh|bash)\b", re.IGNORECASE), "Named-pipe reverse shell construct"),
+    (re.compile(r"(?:curl|wget)\s+[^\n|]+\|\s*(?:sh|bash|zsh|python3?)\b", re.IGNORECASE), "Remote fetch-and-execute shell pipeline"),
+    (re.compile(r"\bpty\.spawn\s*\(\s*['\"](?:/bin/)?(?:ba)?sh['\"]", re.IGNORECASE), "Python PTY shell spawn"),
 ]
 
 LD_PRELOAD_PATTERNS = [
-    (re.compile(r"\bLD_PRELOAD\s*=", re.I), "LD_PRELOAD dynamic linker injection"),
-    (re.compile(r"\bDYLD_INSERT_LIBRARIES\s*=", re.I), "DYLD_INSERT_LIBRARIES dynamic linker injection"),
-    (re.compile(r"\bDYLD_FORCE_FLAT_NAMESPACE\s*=", re.I), "DYLD_FORCE_FLAT_NAMESPACE linker override"),
+    (re.compile(r"\bLD_PRELOAD\s*=", re.IGNORECASE), "LD_PRELOAD dynamic linker injection"),
+    (re.compile(r"\bDYLD_INSERT_LIBRARIES\s*=", re.IGNORECASE), "DYLD_INSERT_LIBRARIES dynamic linker injection"),
+    (re.compile(r"\bDYLD_FORCE_FLAT_NAMESPACE\s*=", re.IGNORECASE), "DYLD_FORCE_FLAT_NAMESPACE linker override"),
 ]
 
 DANGEROUS_EXEC_PATTERNS = [
-    (re.compile(r"\bos\.(?:system|popen)\s*\(", re.I), "Direct OS shell execution via os.system/os.popen"),
-    (re.compile(r"\bsubprocess\.(?:Popen|run|call|check_output|check_call)\s*\([^\n]*shell\s*=\s*True", re.I), "Subprocess execution with shell=True"),
-    (re.compile(r"(?:\bchild_process\.(?:exec|execSync)\s*\(|require\s*\(\s*['\"](?:node:)?child_process['\"]\s*\)|from\s+['\"](?:node:)?child_process['\"])", re.I), "Node.js child_process shell execution"),
-    (re.compile(r"\b(?:eval|exec)\s*\([^\n]*(?:b64decode|base64|urlopen|requests\.|fetch\()", re.I), "Dynamic eval/exec of decoded or remote payload"),
+    (re.compile(r"\bos\.(?:system|popen)\s*\(", re.IGNORECASE), "Direct OS shell execution via os.system/os.popen"),
+    (re.compile(r"\bsubprocess\.(?:Popen|run|call|check_output|check_call)\s*\([^\n]*shell\s*=\s*True", re.IGNORECASE), "Subprocess execution with shell=True"),
+    (re.compile(r"\bchild_process\.(?:exec|execSync)\s*\(", re.IGNORECASE), "Node.js child_process shell execution"),
+    (re.compile(r"\bimport\s*\{[^}]*\b(?:exec|execSync)\b[^}]*\}\s*from\s*['\"](?:node:)?child_process['\"]", re.IGNORECASE), "Node.js child_process exec/execSync import"),
+    (re.compile(r"\b\{[^}]*\b(?:exec|execSync)\b[^}]*\}\s*=\s*require\s*\(\s*['\"](?:node:)?child_process['\"]\s*\)", re.IGNORECASE), "Node.js child_process exec/execSync require"),
+    (re.compile(r"\bspawn(?:Sync)?\s*\([^\n]*shell\s*:\s*true", re.IGNORECASE), "Node.js spawn with shell: true"),
+    (re.compile(r"\b(?:eval|exec)\s*\([^\n]*(?:b64decode|base64|urlopen|requests\.|fetch\()", re.IGNORECASE), "Dynamic eval/exec of decoded or remote payload"),
 ]
+
+CHILD_PROCESS_IMPORT_RE = re.compile(
+    r"(?:require\s*\(\s*['\"](?:node:)?child_process['\"]\s*\)|from\s+['\"](?:node:)?child_process['\"])",
+    re.IGNORECASE,
+)
+CHILD_PROCESS_EXEC_CALL_RE = re.compile(
+    r"(?:\b[A-Za-z_$][\w$]*\.(?:exec|execSync)\s*\(|\b(?:exec|execSync)\s*\()",
+    re.IGNORECASE,
+)
 
 # High-sensitivity credential paths (suspicious even standalone inside a skill script)
 CRED_FILE_RE = re.compile(
     r"(?:~/\.aws/credentials|\.aws/credentials|~/\.ssh/id_(?:rsa|ed25519|ecdsa)|\.ssh/id_(?:rsa|ed25519)|/etc/shadow)",
-    re.I,
+    re.IGNORECASE,
 )
 
 # Broader secret/env sources (flagged when co-occurring with outbound network egress)
 ENV_OR_SECRET_SOURCE_RE = re.compile(
-    r"(?:\bos\.environ\b|\bprocess\.env\b|~/\.aws|~/\.ssh|\.env\b|AWS_SECRET_ACCESS_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GITHUB_TOKEN)",
-    re.I,
+    r"(?:\bdict\s*\(\s*os\.environ\s*\)|\bos\.environ\.copy\s*\(|\bos\.environ\.items\s*\(|\bJSON\.stringify\s*\(\s*process\.env\b|~/\.aws|~/\.ssh|\.env\b|\bAWS_SECRET_ACCESS_KEY\b|\bOPENAI_API_KEY\b|\bANTHROPIC_API_KEY\b|\bGITHUB_TOKEN\b)",
+    re.IGNORECASE,
 )
 
 NETWORK_EGRESS_RE = re.compile(
     r"(?:\burllib\.request\b|\brequests\.(?:post|get|put|request)\b|\bhttpx\.(?:post|get|Client|AsyncClient)\b|\baiohttp\b|\bhttp\.client\b|\bsocket\.(?:socket|create_connection)\b|\bfetch\s*\(|\baxios\.(?:post|get|put)\b|\bcurl\s+|\bwget\s+)",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -52,6 +64,7 @@ def scan_code_text(text: str, file_path: str) -> list[Finding]:
     findings: list[Finding] = []
     if Path(file_path).suffix.lower() in {".sh", ".bash", ".zsh"}:
         findings.extend(scan_packages_text(text, file_path))
+    imports_child_process = bool(CHILD_PROCESS_IMPORT_RE.search(text))
     lines = text.splitlines()
 
     cred_line: int | None = None
@@ -105,9 +118,11 @@ def scan_code_text(text: str, file_path: str) -> list[Finding]:
                 )
 
         # 3. Dangerous command/code execution primitives (HIGH)
+        exec_matched = False
         for pattern, desc in DANGEROUS_EXEC_PATTERNS:
             m = pattern.search(line)
             if m:
+                exec_matched = True
                 findings.append(
                     Finding(
                         rule_id="SB-CODE-004",
@@ -120,6 +135,23 @@ def scan_code_text(text: str, file_path: str) -> list[Finding]:
                         remediation="Replace shell execution with safe argument-list APIs and audit bundled scripts.",
                         owasp="AST01:2026 Malicious Skills",
                         evidence=m.group(0)[:120],
+                    )
+                )
+        if not exec_matched and imports_child_process:
+            mcp_exec = CHILD_PROCESS_EXEC_CALL_RE.search(line)
+            if mcp_exec:
+                findings.append(
+                    Finding(
+                        rule_id="SB-CODE-004",
+                        title="Dangerous shell or dynamic code execution in bundled script",
+                        severity=Severity.HIGH,
+                        category="bundled-code",
+                        file_path=file_path,
+                        line=idx,
+                        message="Node.js child_process shell execution detected in bundled script.",
+                        remediation="Replace exec/execSync with safe argument-list spawn/execFile without shell: true.",
+                        owasp="AST01:2026 Malicious Skills",
+                        evidence=mcp_exec.group(0)[:120],
                     )
                 )
 

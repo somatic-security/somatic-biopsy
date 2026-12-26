@@ -129,14 +129,23 @@ def scan_target(target: Path, custom_rules: list[dict] | None = None) -> tuple[l
     if target.is_file():
         return scan_file(target, custom_rules), 1
 
+    root_resolved = target.resolve()
     for path in sorted(target.rglob("*")):
-        if any(part in IGNORE_DIRS for part in path.parts):
+        if path.is_symlink():
+            continue
+        rel_parts = path.relative_to(target).parts
+        if any(part in IGNORE_DIRS for part in rel_parts):
+            continue
+        try:
+            path.resolve().relative_to(root_resolved)
+        except ValueError:
             continue
         if path.is_file() and path.name != LOCKFILE_NAME:
             files_scanned += 1
             findings.extend(scan_file(path, custom_rules))
 
-    if (target / LOCKFILE_NAME).is_file():
+    lockfile = target / LOCKFILE_NAME
+    if lockfile.is_file() and not lockfile.is_symlink():
         findings.extend(verify_lockfile(target))
 
     findings.sort(key=lambda f: (-int(f.severity), f.file_path, f.line or 0, f.rule_id))

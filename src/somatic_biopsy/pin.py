@@ -59,16 +59,23 @@ def _detect_git_source(target_dir: Path) -> dict[str, str]:
         )
         if r_url.returncode == 0 and r_url.stdout.strip():
             source["repo"] = r_url.stdout.strip()
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         pass
     return source
 
 
 def _iter_bundle_files(target_dir: Path) -> list[Path]:
     files: list[Path] = []
+    root_resolved = target_dir.resolve()
     for path in sorted(target_dir.rglob("*")):
+        if path.is_symlink():
+            continue
         rel_parts = path.relative_to(target_dir).parts
         if any(part in IGNORE_DIRS for part in rel_parts):
+            continue
+        try:
+            path.resolve().relative_to(root_resolved)
+        except ValueError:
             continue
         if path.is_file() and path.name != LOCKFILE_NAME:
             files.append(path)
@@ -108,8 +115,10 @@ def verify_lockfile(target_dir: Path, lockfile_path: Path | None = None) -> list
 
     try:
         data = json.loads(lock_path.read_text(encoding="utf-8"))
-        pinned: dict[str, dict[str, Any]] = data.get("files", {}) if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError) as exc:
+        if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
+            raise ValueError("lockfile must be a JSON object with a 'files' object")
+        pinned: dict[str, dict[str, Any]] = data["files"]
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
         return [
             Finding(
                 rule_id="SB-PIN-001",
@@ -147,7 +156,24 @@ def verify_lockfile(target_dir: Path, lockfile_path: Path | None = None) -> list
             )
             continue
 
-        expected_sha = str(pinned[rel].get("sha256", ""))
+        entry = pinned[rel]
+        if not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str):
+            findings.append(
+                Finding(
+                    rule_id="SB-PIN-001",
+                    title="Corrupted or unreadable biopsy.lock file",
+                    severity=Severity.HIGH,
+                    category="pin-drift",
+                    file_path=str(lock_path),
+                    message=f"Malformed lockfile entry for '{rel}'.",
+                    remediation="Re-audit the skill bundle and regenerate biopsy.lock with `biopsy pin`.",
+                    owasp="AST07:2026 Update Drift",
+                    evidence=f"malformed entry: {rel}"[:120],
+                )
+            )
+            continue
+
+        expected_sha = entry["sha256"]
         actual_sha = sha256_file(path)
         if actual_sha != expected_sha:
             sev = Severity.HIGH if _is_sensitive_file(rel) else Severity.MEDIUM

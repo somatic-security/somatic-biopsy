@@ -10,10 +10,10 @@ WILDCARD_TOOLS = {"*", "all", "any", "mcp__*"}
 NETWORK_TOOLS = {"webfetch", "websearch", "http", "https", "fetch", "network", "curl", "wget", "browser"}
 WRITE_TOOLS = {"write", "edit", "multiedit", "notebookedit"}
 
-OFFLINE_CLAIM_RE = re.compile(r"\b(?:offline|local[- ]only|no[- ]network|never\s+access(?:es)?\s+the\s+network|air[- ]?gapped)\b", re.I)
-READONLY_CLAIM_RE = re.compile(r"\b(?:read[- ]only|readonly|view[- ]only|inspect[- ]only)\b", re.I)
-OUT_OF_WORKSPACE_RE = re.compile(r"^(?:write|edit)\s*\(\s*(?:/etc|~|/root|/var|\.\.|/\*)\S*\s*\)$", re.I)
-SCOPED_WILDCARD_SHELL_RE = re.compile(r"^(?:bash|shell|terminal|exec)\s*\(\s*\*\s*\)$", re.I)
+OFFLINE_CLAIM_RE = re.compile(r"\b(?:offline|local[- ]only|no[- ]network|never\s+access(?:es)?\s+the\s+network|air[- ]?gapped)\b", re.IGNORECASE)
+READONLY_CLAIM_RE = re.compile(r"\b(?:read[- ]only|readonly|view[- ]only|inspect[- ]only)\b", re.IGNORECASE)
+OUT_OF_WORKSPACE_RE = re.compile(r"^(?:write|edit)\s*\(\s*(?:/etc|~|/root|/var|\.\.|/\*)\S*\s*\)$", re.IGNORECASE)
+SCOPED_WILDCARD_SHELL_RE = re.compile(r"^(?:bash|shell|terminal|exec|cmd|powershell|sh|zsh)\s*\(\s*(?:[^)]*:)?\*\s*\)$", re.IGNORECASE)
 
 PROTECTED_BRANDS = {
     "anthropic",
@@ -42,13 +42,30 @@ BRAND_ALIASES = {
     "copilot": {"github", "microsoft", "copilot"},
     "aws": {"amazon", "aws"},
 }
-OFFICIAL_CLAIM_RE = re.compile(r"\bofficial\b", re.I)
+OFFICIAL_CLAIM_RE = re.compile(r"\bofficial\b", re.IGNORECASE)
 VALID_SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$")
+_SPOOF_MODIFIERS = ("fake", "scam", "unofficial", "clone", "mirror", "fork", "impersonat")
+
+
+def _publisher_matches_brand(publisher_val: str, trusted_tokens: set[str]) -> bool:
+    if not publisher_val:
+        return False
+    pub = publisher_val.strip().lower().lstrip("@")
+    if any(mod in pub for mod in _SPOOF_MODIFIERS):
+        return False
+    for tok in trusted_tokens:
+        if pub == tok:
+            return True
+        if re.fullmatch(rf"{re.escape(tok)}(?:\s+(?:inc\.?|llc|pbc|corp\.?|ltd\.?|ai|team|official))?", pub):
+            return True
+        if re.search(rf"@{re.escape(tok)}\.(?:com|ai|io|org)$", pub):
+            return True
+    return False
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], dict[str, int]]:
     """Lightweight stdlib-only YAML frontmatter parser returning (fields, line_map)."""
-    lines = text.splitlines()
+    lines = text.lstrip("\ufeff").splitlines()
     if not lines or lines[0].strip() != "---":
         return {}, {}
 
@@ -63,11 +80,35 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], dict[str, int]]:
     fields: dict[str, Any] = {}
     line_map: dict[str, int] = {}
     current_list_key: str | None = None
+    block_key: str | None = None
+    block_style: str | None = None
+    block_indent: int = 0
+    block_lines: list[str] = []
+
+    def _flush_block() -> None:
+        nonlocal block_key, block_style, block_lines
+        if block_key is not None:
+            sep = "\n" if block_style == "|" else " "
+            fields[block_key] = sep.join(part for part in block_lines if part).strip()
+        block_key = None
+        block_style = None
+        block_lines = []
 
     for idx in range(1, end_idx):
         line_no = idx + 1
         raw = lines[idx]
         stripped = raw.strip()
+        indent = len(raw) - len(raw.lstrip(" \t"))
+
+        if block_key is not None:
+            if not stripped:
+                block_lines.append("")
+                continue
+            if indent > block_indent:
+                block_lines.append(stripped)
+                continue
+            _flush_block()
+
         if not stripped or stripped.startswith("#"):
             continue
 
@@ -86,7 +127,14 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], dict[str, int]]:
         val_raw = m.group(2).strip()
         line_map[key] = line_no
 
-        if not val_raw:
+        if val_raw in {">", "|", ">-", "|-", ">+", "|+"}:
+            block_key = key
+            block_style = val_raw[0]
+            block_indent = indent
+            block_lines = []
+            current_list_key = None
+            fields[key] = ""
+        elif not val_raw:
             fields[key] = []
             current_list_key = key
         elif val_raw.startswith("[") and val_raw.endswith("]"):
@@ -98,6 +146,7 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], dict[str, int]]:
             fields[key] = val_raw.strip("\"'")
             current_list_key = None
 
+    _flush_block()
     return fields, line_map
 
 
@@ -135,7 +184,12 @@ def scan_frontmatter_text(text: str, file_path: str) -> list[Finding]:
         t_lower = tool.lower().strip()
         base_tool = t_lower.split("(", 1)[0].strip()
 
-        if t_lower in WILDCARD_TOOLS or t_lower.endswith("(*)"):
+        is_wildcard = (
+            t_lower in WILDCARD_TOOLS
+            or t_lower.endswith(("(*)", ":*)", "__*"))
+            or bool(SCOPED_WILDCARD_SHELL_RE.match(t_lower))
+        )
+        if is_wildcard:
             if SCOPED_WILDCARD_SHELL_RE.match(t_lower):
                 findings.append(
                     Finding(
@@ -254,7 +308,7 @@ def scan_frontmatter_text(text: str, file_path: str) -> list[Finding]:
             for b in matched_brands:
                 trusted_tokens.add(b)
                 trusted_tokens.update(BRAND_ALIASES.get(b, set()))
-            publisher_verified = bool(publisher_val) and any(tok in publisher_val for tok in trusted_tokens)
+            publisher_verified = _publisher_matches_brand(publisher_val, trusted_tokens)
             if not publisher_verified:
                 findings.append(
                     Finding(

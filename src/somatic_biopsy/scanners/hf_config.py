@@ -126,26 +126,31 @@ def scan_hf_config(path: Path) -> list[Finding]:
 
     # 3. G10: PEFT / LoRA adapter_config.json provenance check
     if path.name.lower() == "adapter_config.json" or "peft_type" in data:
-        base_model = str(data.get("base_model_name_or_path", "")).strip()
-        revision = str(data.get("revision") or "").strip()
-        if base_model and not base_model.startswith(("./", "/", "../")):
-            if not COMMIT_SHA_RE.match(revision):
-                findings.append(
-                    Finding(
-                        rule_id="SB-ADP-001",
-                        title="Unpinned LoRA/PEFT adapter provenance in adapter_config.json",
-                        severity=Severity.HIGH,
-                        category="adapter-provenance",
-                        file_path=str(path),
-                        line=_find_line(text, "base_model_name_or_path") or 1,
-                        message=(
-                            f"Adapter references remote base model '{base_model}' without an immutable 40-char commit SHA revision."
-                        ),
-                        remediation="Pin adapter revision to an immutable commit SHA and lock adapter weights with `biopsy pin`.",
-                        owasp="LLM03:2025 Supply Chain",
-                        evidence=f"base_model={base_model}, revision={revision or 'none'}"[:120],
-                    )
+        raw_base = data.get("base_model_name_or_path")
+        base_model = raw_base.strip() if isinstance(raw_base, str) else ""
+        raw_rev = data.get("revision")
+        revision = raw_rev.strip() if isinstance(raw_rev, str) else ""
+        if (
+            base_model
+            and not base_model.startswith(("./", "/", "../"))
+            and not COMMIT_SHA_RE.match(revision)
+        ):
+            findings.append(
+                Finding(
+                    rule_id="SB-ADP-001",
+                    title="Unpinned LoRA/PEFT adapter provenance in adapter_config.json",
+                    severity=Severity.HIGH,
+                    category="adapter-provenance",
+                    file_path=str(path),
+                    line=_find_line(text, "base_model_name_or_path") or 1,
+                    message=(
+                        f"Adapter references remote base model '{base_model}' without an immutable 40-char commit SHA revision."
+                    ),
+                    remediation="Pin adapter revision to an immutable commit SHA and lock adapter weights with `biopsy pin`.",
+                    owasp="LLM03:2025 Supply Chain",
+                    evidence=f"base_model={base_model}, revision={revision or 'none'}"[:120],
                 )
+            )
 
     # 4. G11: Tokenizer tampering beyond chat_template (added_tokens, normalizer, post_processor)
     added_entries: list[tuple[int | None, str]] = []
@@ -157,7 +162,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
     if isinstance(data.get("added_tokens_decoder"), dict):
         for k, item in data["added_tokens_decoder"].items():
             if isinstance(item, dict) and isinstance(item.get("content"), str):
-                tok_id = int(k) if str(k).isdigit() else None
+                tok_id = int(k) if (isinstance(k, str) and k.isascii() and k.isdigit()) else None
                 added_entries.append((tok_id, item["content"]))
 
     seen_ids: dict[int, str] = {}
@@ -215,7 +220,9 @@ def scan_hf_config(path: Path) -> list[Finding]:
                 )
             )
 
-    def _walk_normalizer(node: object) -> None:
+    def _walk_normalizer(node: object, depth: int = 0) -> None:
+        if depth > 64:
+            return
         if isinstance(node, dict):
             if node.get("type") == "Replace":
                 repl = str(node.get("content", ""))
@@ -235,10 +242,10 @@ def scan_hf_config(path: Path) -> list[Finding]:
                         )
                     )
             for v in node.values():
-                _walk_normalizer(v)
+                _walk_normalizer(v, depth + 1)
         elif isinstance(node, list):
             for item in node:
-                _walk_normalizer(item)
+                _walk_normalizer(item, depth + 1)
 
     if "normalizer" in data:
         _walk_normalizer(data["normalizer"])

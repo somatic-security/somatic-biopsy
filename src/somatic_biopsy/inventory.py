@@ -71,13 +71,19 @@ def build_inventory(target: Path) -> dict[str, Any]:
         base = target.parent
     else:
         base = target
-        candidates = [
-            p
-            for p in sorted(target.rglob("*"))
-            if p.is_file()
-            and p.name != LOCKFILE_NAME
-            and not any(part in IGNORE_DIRS for part in p.relative_to(target).parts)
-        ]
+        root_resolved = target.resolve()
+        candidates = []
+        for p in sorted(target.rglob("*")):
+            if p.is_symlink() or p.name == LOCKFILE_NAME:
+                continue
+            if any(part in IGNORE_DIRS for part in p.relative_to(target).parts):
+                continue
+            try:
+                p.resolve().relative_to(root_resolved)
+            except ValueError:
+                continue
+            if p.is_file():
+                candidates.append(p)
 
     for p in candidates:
         atype = _classify_artifact(p)

@@ -204,10 +204,14 @@ class TestMalformedInputs(unittest.TestCase):
             corrupt = verify_lockfile(root)
             self.assertEqual([f.rule_id for f in corrupt], ["SB-PIN-001"])
 
-            for body in ("null", "[]", '{"files": {"a": 123}}'):
+            for body in ("null", "[]", '{"files": []}', '{"files": {"SKILL.md": null}}'):
                 (root / "biopsy.lock").write_text(body, encoding="utf-8")
                 findings = verify_lockfile(root)
-                self.assertTrue(any(f.rule_id == "SB-PIN-002" for f in findings))
+                self.assertEqual([f.rule_id for f in findings], ["SB-PIN-001"])
+
+            (root / "biopsy.lock").write_text('{"files": {"a": 123}}', encoding="utf-8")
+            findings = verify_lockfile(root)
+            self.assertTrue(any(f.rule_id == "SB-PIN-002" for f in findings))
 
     def test_hf_config_unexpected_json_types(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

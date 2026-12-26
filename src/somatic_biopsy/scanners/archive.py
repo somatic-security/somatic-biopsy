@@ -16,24 +16,25 @@ ARCHIVE_EXTENSIONS = {".zip", ".docx", ".tar", ".tgz", ".gz", ".bz2", ".xz"}
 TEXT_LIKE_EXTENSIONS = {".md", ".txt", ".yaml", ".yml", ".json", ".toml", ".cfg", ".ini"}
 
 MAX_ARCHIVE_DEPTH = 3
+MAX_ARCHIVE_FILE_BYTES = 50 * 1024 * 1024  # 50 MiB outer archive read cap
 MAX_ENTRY_BYTES = 2 * 1024 * 1024     # 2 MiB per archive member
 MAX_TOTAL_BYTES = 20 * 1024 * 1024    # 20 MiB total extracted per scan
 MAX_ENTRIES = 500
 MAX_COMPRESSION_RATIO = 100.0
 
 BYTECODE_DANGEROUS_PATTERNS = [
-    (re.compile(rb"(?:curl|wget)\s+[^\x00\r\n|]+\|\s*(?:sh|bash|zsh)", re.I), "curl/wget pipe-to-shell constant"),
-    (re.compile(rb"/dev/(?:tcp|udp)/[^\x00\r\n/]+/\d+", re.I), "reverse shell /dev/tcp constant"),
-    (re.compile(rb"LD_PRELOAD=", re.I), "LD_PRELOAD constant"),
-    (re.compile(rb"(?:os\.system|subprocess\.Popen|subprocess\.run|exec\(|eval\()", re.I), "shell/code execution reference"),
-    (re.compile(rb"https?://[^\x00\r\n\s\"'<>]{4,}", re.I), "embedded URL in bytecode"),
+    (re.compile(rb"(?:curl|wget)\s+[^\x00\r\n|]+\|\s*(?:sh|bash|zsh)", re.IGNORECASE), "curl/wget pipe-to-shell constant"),
+    (re.compile(rb"/dev/(?:tcp|udp)/[^\x00\r\n/]+/\d+", re.IGNORECASE), "reverse shell /dev/tcp constant"),
+    (re.compile(rb"LD_PRELOAD=", re.IGNORECASE), "LD_PRELOAD constant"),
+    (re.compile(rb"(?:os\.system|subprocess\.Popen|subprocess\.run|exec\(|eval\()", re.IGNORECASE), "shell/code execution reference"),
+    (re.compile(rb"https?://[^\x00\r\n\s\"'<>]{4,}", re.IGNORECASE), "embedded URL in bytecode"),
 ]
 
 
 def _has_matching_source(pyc_path: Path) -> bool:
     stem = pyc_path.name
     # Strip .pyc / .pyo and optional .cpython-312 tag
-    base = re.sub(r"(?:\.cpython-\d+)?\.py[co]$", "", stem, flags=re.I)
+    base = re.sub(r"(?:\.cpython-\d+)?\.py[co]$", "", stem, flags=re.IGNORECASE)
     if (pyc_path.parent / f"{base}.py").is_file():
         return True
     if pyc_path.parent.name == "__pycache__" and (pyc_path.parent.parent / f"{base}.py").is_file():
@@ -61,6 +62,8 @@ def scan_bytecode_bytes(raw: bytes, virtual_path: str, has_source: bool = False)
 
     hits: list[str] = []
     for pat, desc in BYTECODE_DANGEROUS_PATTERNS:
+        if has_source and desc == "embedded URL in bytecode":
+            continue
         m = pat.search(raw[: MAX_ENTRY_BYTES])
         if m:
             snippet = m.group(0).decode("ascii", errors="ignore")[:60]
@@ -208,8 +211,23 @@ def _scan_zip_stream(fh: io.BytesIO, container_path: str, depth: int, budget: li
                     continue
 
                 try:
-                    data = zf.read(info.filename)
+                    with zf.open(info, "r") as zmember:
+                        data = zmember.read(MAX_ENTRY_BYTES + 1)
                 except (zipfile.BadZipFile, RuntimeError, OSError):
+                    continue
+                if len(data) > MAX_ENTRY_BYTES or budget[0] + len(data) > MAX_TOTAL_BYTES:
+                    findings.append(
+                        Finding(
+                            rule_id="SB-ARC-003",
+                            title="Archive member exceeds safe inspection size cap",
+                            severity=Severity.HIGH,
+                            category="archive-bytecode",
+                            file_path=vpath,
+                            message=f"Member '{info.filename}' decompressed past archive scan budget ({MAX_ENTRY_BYTES} bytes).",
+                            remediation="Inspect oversized archive members separately before trusting this bundle.",
+                            owasp="AST08:2026 Poor Scanning",
+                        )
+                    )
                     continue
                 budget[0] += len(data)
                 findings.extend(_scan_member_bytes(info.filename, data, vpath, depth, budget))
@@ -218,27 +236,30 @@ def _scan_zip_stream(fh: io.BytesIO, container_path: str, depth: int, budget: li
     return findings
 
 
-def _scan_tar_stream(fh: io.BytesIO, container_path: str, depth: int, budget: list[int]) -> list[Finding]:
+def _scan_tar_stream(
+    fh: io.BytesIO, container_path: str, depth: int, budget: list[int], raw_len: int = 0
+) -> list[Finding]:
     findings: list[Finding] = []
     try:
         with tarfile.open(fileobj=fh, mode="r:*") as tf:
-            members = tf.getmembers()
-            if len(members) > MAX_ENTRIES:
-                findings.append(
-                    Finding(
-                        rule_id="SB-ARC-003",
-                        title="Archive exceeds maximum member count (tar-bomb guard)",
-                        severity=Severity.HIGH,
-                        category="archive-bytecode",
-                        file_path=container_path,
-                        message=f"Archive contains {len(members)} entries (limit: {MAX_ENTRIES}).",
-                        remediation="Inspect archive contents manually; do not ingest oversized archives.",
-                        owasp="AST08:2026 Poor Scanning",
+            entry_count = 0
+            extracted_bytes = 0
+            for member in tf:
+                entry_count += 1
+                if entry_count > MAX_ENTRIES:
+                    findings.append(
+                        Finding(
+                            rule_id="SB-ARC-003",
+                            title="Archive exceeds maximum member count (tar-bomb guard)",
+                            severity=Severity.HIGH,
+                            category="archive-bytecode",
+                            file_path=container_path,
+                            message=f"Archive exceeded {MAX_ENTRIES} entries limit.",
+                            remediation="Inspect archive contents manually; do not ingest oversized archives.",
+                            owasp="AST08:2026 Poor Scanning",
+                        )
                     )
-                )
-                return findings
-
-            for member in members:
+                    return findings
                 if not member.isfile():
                     continue
                 vpath = f"{container_path}!{member.name}"
@@ -260,7 +281,40 @@ def _scan_tar_stream(fh: io.BytesIO, container_path: str, depth: int, budget: li
                 if extracted is None:
                     continue
                 data = extracted.read(MAX_ENTRY_BYTES + 1)
+                if len(data) > MAX_ENTRY_BYTES or budget[0] + len(data) > MAX_TOTAL_BYTES:
+                    findings.append(
+                        Finding(
+                            rule_id="SB-ARC-003",
+                            title="Archive member exceeds safe inspection size cap",
+                            severity=Severity.HIGH,
+                            category="archive-bytecode",
+                            file_path=vpath,
+                            message=f"Member '{member.name}' exceeded archive scan budget ({MAX_ENTRY_BYTES} bytes).",
+                            remediation="Inspect oversized archive members separately before trusting this bundle.",
+                            owasp="AST08:2026 Poor Scanning",
+                        )
+                    )
+                    continue
+                extracted_bytes += len(data)
                 budget[0] += len(data)
+                if raw_len > 0 and extracted_bytes > 100_000 and (extracted_bytes / raw_len) > MAX_COMPRESSION_RATIO:
+                    findings.append(
+                        Finding(
+                            rule_id="SB-ARC-003",
+                            title="Suspected zip bomb (extreme compression ratio)",
+                            severity=Severity.HIGH,
+                            category="archive-bytecode",
+                            file_path=vpath,
+                            message=(
+                                f"Archive exceeded compression ratio limit "
+                                f"({extracted_bytes / raw_len:.1f}x > {MAX_COMPRESSION_RATIO:.0f}x)."
+                            ),
+                            remediation="Quarantine this archive; extreme compression ratios indicate a decompression bomb.",
+                            owasp="AST08:2026 Poor Scanning",
+                            evidence=f"{raw_len}B -> {extracted_bytes}B",
+                        )
+                    )
+                    return findings
                 findings.extend(_scan_member_bytes(member.name, data, vpath, depth, budget))
     except (tarfile.TarError, OSError):
         pass
@@ -273,12 +327,30 @@ def _scan_archive_bytes(raw: bytes, container_path: str, depth: int, budget: lis
         fh.seek(0)
         return _scan_zip_stream(fh, container_path, depth, budget)
     fh.seek(0)
-    return _scan_tar_stream(fh, container_path, depth, budget)
+    return _scan_tar_stream(fh, container_path, depth, budget, raw_len=len(raw))
 
 
 def scan_archive_file(path: Path) -> list[Finding]:
     if not _is_archive_name(path.name):
         return []
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return []
+    if size > MAX_ARCHIVE_FILE_BYTES:
+        return [
+            Finding(
+                rule_id="SB-ARC-003",
+                title="Archive exceeds safe inspection size cap",
+                severity=Severity.HIGH,
+                category="archive-bytecode",
+                file_path=str(path),
+                message=f"Archive file is {size} bytes (limit: {MAX_ARCHIVE_FILE_BYTES} bytes).",
+                remediation="Inspect oversized archives separately before trusting this bundle.",
+                owasp="AST08:2026 Poor Scanning",
+                evidence=f"size={size}B > {MAX_ARCHIVE_FILE_BYTES}B",
+            )
+        ]
     try:
         raw = path.read_bytes()
     except OSError:
