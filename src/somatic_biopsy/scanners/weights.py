@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import zipfile
+import zlib
 from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
@@ -24,10 +25,71 @@ DANGEROUS_PICKLE_MARKERS = [
 
 TORCH_LOAD_RE = re.compile(r"torch\.load\s*\(([^)]*)\)", re.DOTALL)
 TRUST_REMOTE_CODE_RE = re.compile(r"\btrust_remote_code\s*=\s*True\b")
+PEFT_ADAPTER_LOAD_RE = re.compile(r"(?:PeftModel\.from_pretrained|\.load_adapter)\s*\(([^)]*)\)", re.DOTALL)
+PINNED_SHA_REV_RE = re.compile(r"revision\s*=\s*['\"][0-9a-f]{40}['\"]", re.IGNORECASE)
 
 
 def _is_pickle_stream(data: bytes) -> bool:
     return len(data) >= 2 and data[0] == 0x80 and 2 <= data[1] <= 5
+
+
+def scan_weight_python_text(text: str, file_path: str) -> list[Finding]:
+    """Scan Python source text for unsafe torch.load(), trust_remote_code, and unpinned PEFT adapter loads."""
+    findings: list[Finding] = []
+    for match in TORCH_LOAD_RE.finditer(text):
+        args = match.group(1)
+        if "weights_only=True" not in args.replace(" ", ""):
+            line_no = text[: match.start()].count("\n") + 1
+            findings.append(
+                Finding(
+                    rule_id="SB-WGT-003",
+                    title="Unsafe torch.load() without weights_only=True",
+                    severity=Severity.HIGH,
+                    category="model-artifact",
+                    file_path=file_path,
+                    line=line_no,
+                    message="torch.load() executes arbitrary Python pickle opcodes unless weights_only=True is set.",
+                    remediation="Pass weights_only=True to torch.load() or migrate model checkpoints to .safetensors.",
+                    owasp="LLM03:2025 Supply Chain",
+                    evidence=match.group(0).splitlines()[0][:120],
+                )
+            )
+    for match in TRUST_REMOTE_CODE_RE.finditer(text):
+        line_no = text[: match.start()].count("\n") + 1
+        line_text = text.splitlines()[line_no - 1].strip()
+        findings.append(
+            Finding(
+                rule_id="SB-HF-004",
+                title="Remote Python execution enabled via trust_remote_code=True",
+                severity=Severity.HIGH,
+                category="hf-config",
+                file_path=file_path,
+                line=line_no,
+                message="trust_remote_code=True downloads and executes arbitrary Python modules from model repositories.",
+                remediation="Remove trust_remote_code=True or pin an audited immutable commit SHA via revision='<sha>'.",
+                owasp="LLM03:2025 Supply Chain",
+                evidence=line_text[:120],
+            )
+        )
+    for match in PEFT_ADAPTER_LOAD_RE.finditer(text):
+        args = match.group(1)
+        if not PINNED_SHA_REV_RE.search(args):
+            line_no = text[: match.start()].count("\n") + 1
+            findings.append(
+                Finding(
+                    rule_id="SB-ADP-002",
+                    title="Unpinned LoRA/PEFT adapter load without immutable commit revision",
+                    severity=Severity.MEDIUM,
+                    category="adapter-provenance",
+                    file_path=file_path,
+                    line=line_no,
+                    message="Adapter is loaded without pinning revision='<40-char-sha>' (vulnerable to silent adapter swap).",
+                    remediation="Pin an immutable 40-character commit SHA via revision='<sha>' and verify adapter hashes with `biopsy pin`.",
+                    owasp="LLM03:2025 Supply Chain",
+                    evidence=match.group(0).splitlines()[0][:120],
+                )
+            )
+    return findings
 
 
 def scan_weight_file(path: Path) -> list[Finding]:
@@ -35,50 +97,19 @@ def scan_weight_file(path: Path) -> list[Finding]:
     suffix = path.suffix.lower()
 
     if suffix == ".py":
-        text = path.read_text(encoding="utf-8", errors="replace")
-        for match in TORCH_LOAD_RE.finditer(text):
-            args = match.group(1)
-            if "weights_only=True" not in args.replace(" ", ""):
-                line_no = text[: match.start()].count("\n") + 1
-                findings.append(
-                    Finding(
-                        rule_id="SB-WGT-003",
-                        title="Unsafe torch.load() without weights_only=True",
-                        severity=Severity.HIGH,
-                        category="model-artifact",
-                        file_path=str(path),
-                        line=line_no,
-                        message="torch.load() executes arbitrary Python pickle opcodes unless weights_only=True is set.",
-                        remediation="Pass weights_only=True to torch.load() or migrate model checkpoints to .safetensors.",
-                        owasp="LLM03:2025 Supply Chain",
-                        evidence=match.group(0).splitlines()[0][:120],
-                    )
-                )
-        for match in TRUST_REMOTE_CODE_RE.finditer(text):
-            line_no = text[: match.start()].count("\n") + 1
-            line_text = text.splitlines()[line_no - 1].strip()
-            findings.append(
-                Finding(
-                    rule_id="SB-HF-004",
-                    title="Remote Python execution enabled via trust_remote_code=True",
-                    severity=Severity.HIGH,
-                    category="hf-config",
-                    file_path=str(path),
-                    line=line_no,
-                    message="trust_remote_code=True downloads and executes arbitrary Python modules from model repositories.",
-                    remediation="Remove trust_remote_code=True or pin an audited immutable commit SHA via revision='<sha>'.",
-                    owasp="LLM03:2025 Supply Chain",
-                    evidence=line_text[:120],
-                )
-            )
-        return findings
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return findings
+        return scan_weight_python_text(text, str(path))
 
     if suffix not in PICKLE_EXTENSIONS:
         return findings
 
     try:
         # Read up to 4 MiB for static opcode inspection without deserializing
-        raw = path.read_bytes()[: 4 * 1024 * 1024]
+        with path.open("rb") as fh:
+            raw = fh.read(4 * 1024 * 1024)
     except OSError:
         return findings
 
@@ -86,10 +117,14 @@ def scan_weight_file(path: Path) -> list[Finding]:
     if zipfile.is_zipfile(path):
         try:
             with zipfile.ZipFile(path, "r") as zf:
-                for name in zf.namelist():
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    name = info.filename
                     if name.endswith(".pkl") or "pickle" in name.lower():
-                        blobs_to_check.append((name, zf.read(name)[: 2 * 1024 * 1024]))
-        except zipfile.BadZipFile:
+                        with zf.open(info, "r") as zm:
+                            blobs_to_check.append((name, zm.read(2 * 1024 * 1024)))
+        except (zipfile.BadZipFile, RuntimeError, OSError, zlib.error):
             pass
     elif _is_pickle_stream(raw) or suffix in {".pkl", ".pickle"}:
         blobs_to_check.append((path.name, raw))
