@@ -10,6 +10,11 @@ from pathlib import Path
 
 from somatic_biopsy import __version__
 from somatic_biopsy.cli import main
+from somatic_biopsy.inventory import (
+    build_inventory,
+    format_inventory_json,
+    format_inventory_sarif,
+)
 from somatic_biopsy.models import Finding, Severity
 from somatic_biopsy.reporters import format_json, format_sarif, format_terminal
 
@@ -152,15 +157,59 @@ class TestReportersAndCLI(unittest.TestCase):
 
     def test_cli_version_flag(self) -> None:
         pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.MULTILINE)
+        project_section = re.search(
+            r"^\[project\]\s*$(.*?)(?=^\[|\Z)",
+            pyproject_text,
+            re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(project_section)
+        match = re.search(r'^version\s*=\s*"([^"]+)"', project_section.group(1), re.MULTILINE)
         self.assertIsNotNone(match)
         self.assertEqual(__version__, match.group(1))
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
 
         stdout = io.StringIO()
-        with redirect_stdout(stdout), self.assertRaises(SystemExit) as cm:
+        stderr = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr), self.assertRaises(SystemExit) as cm:
             main(["--version"])
         self.assertEqual(cm.exception.code, 0)
         self.assertEqual(stdout.getvalue().strip(), f"somatic-biopsy {__version__}")
+        self.assertEqual(stderr.getvalue(), "")
+
+        # --version before extra args still exits cleanly with 0 and prints version
+        stdout_extra = io.StringIO()
+        stderr_extra = io.StringIO()
+        with redirect_stdout(stdout_extra), redirect_stderr(stderr_extra), self.assertRaises(SystemExit) as cm_extra:
+            main(["--version", "scan", "/nonexistent"])
+        self.assertEqual(cm_extra.exception.code, 0)
+        self.assertEqual(stdout_extra.getvalue().strip(), f"somatic-biopsy {__version__}")
+        self.assertEqual(stderr_extra.getvalue(), "")
+
+    def test_version_propagates_to_all_reporters_and_inventory(self) -> None:
+        findings = _sample_findings()
+        term = format_terminal(findings, files_scanned=4, use_color=False)
+        self.assertIn(f"Somatic Biopsy v{__version__}", term)
+
+        scan_json = json.loads(format_json(findings, files_scanned=4))
+        self.assertEqual(scan_json["version"], __version__)
+
+        scan_sarif = json.loads(format_sarif(findings))
+        self.assertEqual(scan_sarif["version"], "2.1.0")
+        self.assertEqual(scan_sarif["runs"][0]["tool"]["driver"]["version"], __version__)
+
+        clean_dir = REPO_ROOT / "examples" / "clean"
+        clean_sarif = json.loads(format_sarif([]))
+        self.assertEqual(clean_sarif["version"], "2.1.0")
+        self.assertEqual(clean_sarif["runs"][0]["tool"]["driver"]["version"], __version__)
+        self.assertEqual(clean_sarif["runs"][0]["results"], [])
+
+        inv = build_inventory(clean_dir)
+        self.assertEqual(inv["version"], __version__)
+        inv_json = json.loads(format_inventory_json(inv))
+        self.assertEqual(inv_json["version"], __version__)
+        inv_sarif = json.loads(format_inventory_sarif(inv))
+        self.assertEqual(inv_sarif["version"], "2.1.0")
+        self.assertEqual(inv_sarif["runs"][0]["tool"]["driver"]["version"], __version__)
 
 
 if __name__ == "__main__":
