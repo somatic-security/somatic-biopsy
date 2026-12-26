@@ -32,13 +32,9 @@ DANGEROUS_EXEC_PATTERNS = [
     (re.compile(r"\b(?:eval|exec)\s*\([^\n]*(?:b64decode|base64|urlopen|requests\.|fetch\()", re.IGNORECASE), "Dynamic eval/exec of decoded or remote payload"),
 ]
 
-CHILD_PROCESS_IMPORT_RE = re.compile(
-    r"(?:require\s*\(\s*['\"](?:node:)?child_process['\"]\s*\)|from\s+['\"](?:node:)?child_process['\"])",
-    re.IGNORECASE,
-)
-CHILD_PROCESS_EXEC_CALL_RE = re.compile(
-    r"(?:\b[A-Za-z_$][\w$]*\.(?:exec|execSync)\s*\(|\b(?:exec|execSync)\s*\()",
-    re.IGNORECASE,
+CHILD_PROCESS_ALIAS_RE = re.compile(
+    r"(?:import\s+(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)\s+from\s+['\"](?:node:)?child_process['\"]"
+    r"|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*['\"](?:node:)?child_process['\"]\s*\))"
 )
 
 # High-sensitivity credential paths (suspicious even standalone inside a skill script)
@@ -64,7 +60,14 @@ def scan_code_text(text: str, file_path: str) -> list[Finding]:
     findings: list[Finding] = []
     if Path(file_path).suffix.lower() in {".sh", ".bash", ".zsh"}:
         findings.extend(scan_packages_text(text, file_path))
-    imports_child_process = bool(CHILD_PROCESS_IMPORT_RE.search(text))
+    cp_aliases = {m.group(1) or m.group(2) for m in CHILD_PROCESS_ALIAS_RE.finditer(text)}
+    cp_exec_re = (
+        re.compile(
+            r"\b(?:" + "|".join(re.escape(a) for a in sorted(cp_aliases)) + r")\.(?:exec|execSync)\s*\("
+        )
+        if cp_aliases
+        else None
+    )
     lines = text.splitlines()
 
     cred_line: int | None = None
@@ -137,8 +140,8 @@ def scan_code_text(text: str, file_path: str) -> list[Finding]:
                         evidence=m.group(0)[:120],
                     )
                 )
-        if not exec_matched and imports_child_process:
-            mcp_exec = CHILD_PROCESS_EXEC_CALL_RE.search(line)
+        if not exec_matched and cp_exec_re is not None:
+            mcp_exec = cp_exec_re.search(line)
             if mcp_exec:
                 findings.append(
                     Finding(

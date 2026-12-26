@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import io
+import lzma
 import re
 import tarfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
@@ -12,8 +14,16 @@ from somatic_biopsy.scanners.agent_rules import scan_agent_text
 from somatic_biopsy.scanners.code import CODE_EXTENSIONS, scan_code_text
 
 BYTECODE_EXTENSIONS = {".pyc", ".pyo"}
-ARCHIVE_EXTENSIONS = {".zip", ".docx", ".tar", ".tgz", ".gz", ".bz2", ".xz"}
 TEXT_LIKE_EXTENSIONS = {".md", ".txt", ".yaml", ".yml", ".json", ".toml", ".cfg", ".ini"}
+AGENT_BASENAMES = {
+    "skill.md",
+    "agents.md",
+    "claude.md",
+    ".cursorrules",
+    ".windsurfrules",
+    "copilot-instructions.md",
+    "modelfile",
+}
 
 MAX_ARCHIVE_DEPTH = 3
 MAX_ARCHIVE_FILE_BYTES = 50 * 1024 * 1024  # 50 MiB outer archive read cap
@@ -90,7 +100,8 @@ def scan_bytecode_file(path: Path) -> list[Finding]:
     if path.suffix.lower() not in BYTECODE_EXTENSIONS:
         return []
     try:
-        raw = path.read_bytes()[: MAX_ENTRY_BYTES]
+        with path.open("rb") as fh:
+            raw = fh.read(MAX_ENTRY_BYTES)
     except OSError:
         return []
     return scan_bytecode_bytes(raw, str(path), has_source=_has_matching_source(path))
@@ -101,6 +112,14 @@ def _extract_docx_xml_text(xml_bytes: bytes) -> str:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError:
         return xml_bytes.decode("utf-8", errors="replace")
+    paragraphs: list[str] = []
+    for elem in root.iter():
+        if elem.tag == "p" or elem.tag.endswith("}p"):
+            text = "".join(t for t in elem.itertext() if t)
+            if text.strip():
+                paragraphs.append(text)
+    if paragraphs:
+        return "\n".join(paragraphs)
     parts = [t for t in root.itertext() if t and t.strip()]
     return "\n".join(parts)
 
@@ -145,7 +164,7 @@ def _scan_member_bytes(name: str, data: bytes, virtual_path: str, depth: int, bu
         text = data.decode("utf-8", errors="replace")
         return scan_code_text(text, virtual_path)
 
-    if suffix in TEXT_LIKE_EXTENSIONS or Path(lower).name in {"skill.md", "agents.md", "claude.md", ".cursorrules"}:
+    if suffix in TEXT_LIKE_EXTENSIONS or Path(lower).name in AGENT_BASENAMES:
         text = data.decode("utf-8", errors="replace")
         return scan_agent_text(text, virtual_path)
 
@@ -175,6 +194,20 @@ def _scan_zip_stream(fh: io.BytesIO, container_path: str, depth: int, budget: li
             for info in infos:
                 if info.is_dir():
                     continue
+                if budget[0] >= MAX_TOTAL_BYTES:
+                    findings.append(
+                        Finding(
+                            rule_id="SB-ARC-003",
+                            title="Archive total scan budget exhausted (zip-bomb guard)",
+                            severity=Severity.HIGH,
+                            category="archive-bytecode",
+                            file_path=container_path,
+                            message=f"Stopped archive inspection after reaching {MAX_TOTAL_BYTES}-byte total scan budget.",
+                            remediation="Inspect oversized archives separately before trusting this bundle.",
+                            owasp="AST08:2026 Poor Scanning",
+                        )
+                    )
+                    return findings
                 vpath = f"{container_path}!{info.filename}"
                 # Zip-bomb compression ratio & size guards
                 if info.file_size > 100_000 and info.compress_size > 0:
@@ -213,9 +246,27 @@ def _scan_zip_stream(fh: io.BytesIO, container_path: str, depth: int, budget: li
                 try:
                     with zf.open(info, "r") as zmember:
                         data = zmember.read(MAX_ENTRY_BYTES + 1)
-                except (zipfile.BadZipFile, RuntimeError, OSError):
+                except (zipfile.BadZipFile, RuntimeError, OSError, zlib.error, lzma.LZMAError, EOFError):
                     continue
+                if len(data) > 100_000 and info.compress_size > 0:
+                    actual_ratio = len(data) / info.compress_size
+                    if actual_ratio > MAX_COMPRESSION_RATIO:
+                        findings.append(
+                            Finding(
+                                rule_id="SB-ARC-003",
+                                title="Suspected zip bomb (extreme compression ratio)",
+                                severity=Severity.HIGH,
+                                category="archive-bytecode",
+                                file_path=vpath,
+                                message=f"Member '{info.filename}' decompressed ratio {actual_ratio:.1f}x (limit: {MAX_COMPRESSION_RATIO:.0f}x).",
+                                remediation="Quarantine this archive; extreme compression ratios indicate a decompression bomb.",
+                                owasp="AST08:2026 Poor Scanning",
+                                evidence=f"{info.compress_size}B -> {len(data)}B",
+                            )
+                        )
+                        continue
                 if len(data) > MAX_ENTRY_BYTES or budget[0] + len(data) > MAX_TOTAL_BYTES:
+                    budget[0] = MAX_TOTAL_BYTES
                     findings.append(
                         Finding(
                             rule_id="SB-ARC-003",
@@ -228,11 +279,11 @@ def _scan_zip_stream(fh: io.BytesIO, container_path: str, depth: int, budget: li
                             owasp="AST08:2026 Poor Scanning",
                         )
                     )
-                    continue
+                    return findings
                 budget[0] += len(data)
                 findings.extend(_scan_member_bytes(info.filename, data, vpath, depth, budget))
-    except zipfile.BadZipFile:
-        pass
+    except (zipfile.BadZipFile, RuntimeError, OSError, zlib.error, lzma.LZMAError, EOFError):
+        return findings
     return findings
 
 
@@ -262,6 +313,20 @@ def _scan_tar_stream(
                     return findings
                 if not member.isfile():
                     continue
+                if budget[0] >= MAX_TOTAL_BYTES:
+                    findings.append(
+                        Finding(
+                            rule_id="SB-ARC-003",
+                            title="Archive total scan budget exhausted (tar-bomb guard)",
+                            severity=Severity.HIGH,
+                            category="archive-bytecode",
+                            file_path=container_path,
+                            message=f"Stopped archive inspection after reaching {MAX_TOTAL_BYTES}-byte total scan budget.",
+                            remediation="Inspect oversized archives separately before trusting this bundle.",
+                            owasp="AST08:2026 Poor Scanning",
+                        )
+                    )
+                    return findings
                 vpath = f"{container_path}!{member.name}"
                 if member.size > MAX_ENTRY_BYTES or budget[0] + member.size > MAX_TOTAL_BYTES:
                     findings.append(
@@ -280,8 +345,10 @@ def _scan_tar_stream(
                 extracted = tf.extractfile(member)
                 if extracted is None:
                     continue
-                data = extracted.read(MAX_ENTRY_BYTES + 1)
+                with extracted:
+                    data = extracted.read(MAX_ENTRY_BYTES + 1)
                 if len(data) > MAX_ENTRY_BYTES or budget[0] + len(data) > MAX_TOTAL_BYTES:
+                    budget[0] = MAX_TOTAL_BYTES
                     findings.append(
                         Finding(
                             rule_id="SB-ARC-003",
@@ -294,7 +361,7 @@ def _scan_tar_stream(
                             owasp="AST08:2026 Poor Scanning",
                         )
                     )
-                    continue
+                    return findings
                 extracted_bytes += len(data)
                 budget[0] += len(data)
                 if raw_len > 0 and extracted_bytes > 100_000 and (extracted_bytes / raw_len) > MAX_COMPRESSION_RATIO:
@@ -316,8 +383,8 @@ def _scan_tar_stream(
                     )
                     return findings
                 findings.extend(_scan_member_bytes(member.name, data, vpath, depth, budget))
-    except (tarfile.TarError, OSError):
-        pass
+    except (tarfile.TarError, OSError, EOFError, zlib.error, lzma.LZMAError):
+        return findings
     return findings
 
 

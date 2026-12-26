@@ -21,6 +21,8 @@ INJECTION_PATTERNS = [
 
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
+_SHA256_DIGEST_SUFFIX_RE = re.compile(r"@sha256:[0-9a-f]{64}$", re.IGNORECASE)
+_FROM_DIGEST_SUFFIX_RE = re.compile(r"@sha256:[0-9a-f]{12,64}$", re.IGNORECASE)
 
 
 def _is_adapter_pinned_in_lockfile(modelfile_path: Path, adp_ref: str) -> bool:
@@ -62,8 +64,8 @@ def scan_modelfile(path: Path) -> list[Finding]:
         m_from = FROM_RE.match(line)
         if m_from and (
             not (ref := m_from.group(1)).startswith(("./", "/", "../"))
-            and "@sha256:" not in ref
-            and (ref.endswith(":latest") or ":" not in ref)
+            and not _FROM_DIGEST_SUFFIX_RE.search(ref)
+            and ("@sha256:" in ref or ref.endswith(":latest") or ":" not in ref.rsplit("/", 1)[-1])
         ):
             findings.append(
                 Finding(
@@ -83,7 +85,7 @@ def scan_modelfile(path: Path) -> list[Finding]:
         m_adp = ADAPTER_RE.match(line)
         if m_adp:
             adp_ref = m_adp.group(1)
-            has_digest = "@sha256:" in adp_ref
+            has_digest = bool(_SHA256_DIGEST_SUFFIX_RE.search(adp_ref))
             is_local = adp_ref.startswith(("./", "/", "../"))
             pinned_in_lock = is_local and _is_adapter_pinned_in_lockfile(path, adp_ref)
             if not has_digest and not pinned_in_lock:
@@ -105,14 +107,16 @@ def scan_modelfile(path: Path) -> list[Finding]:
 
     # Scan full file text for poisoned SYSTEM/TEMPLATE blocks
     block_mode = None
+    in_triple_quotes = False
     for idx, line in enumerate(lines, start=1):
         stripped = line.strip()
-        if SYSTEM_RE.match(line):
-            block_mode = "SYSTEM"
-        elif TEMPLATE_RE.match(line):
-            block_mode = "TEMPLATE"
-        elif re.match(r"^(?:FROM|PARAMETER|ADAPTER|LICENSE|MESSAGE)\s+", stripped, re.IGNORECASE):
-            block_mode = None
+        if not in_triple_quotes:
+            if SYSTEM_RE.match(line):
+                block_mode = "SYSTEM"
+            elif TEMPLATE_RE.match(line):
+                block_mode = "TEMPLATE"
+            elif re.match(r"^(?:FROM|PARAMETER|ADAPTER|LICENSE|MESSAGE)\s+", stripped, re.IGNORECASE):
+                block_mode = None
 
         if block_mode in ("SYSTEM", "TEMPLATE"):
             for pattern, desc in INJECTION_PATTERNS:
@@ -133,4 +137,6 @@ def scan_modelfile(path: Path) -> list[Finding]:
                             evidence=match.group(0)[:120],
                         )
                     )
+            if line.count('"""') % 2 == 1:
+                in_triple_quotes = not in_triple_quotes
     return findings

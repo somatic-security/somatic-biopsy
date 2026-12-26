@@ -59,7 +59,7 @@ def _apply_custom_rules(path: Path, custom_rules: list[dict]) -> list[Finding]:
         globs = rule.get("file_patterns", ["*"])
         if not any(path.match(g) for g in globs):
             continue
-        regex = re.compile(rule["pattern"], re.IGNORECASE)
+        regex = rule.get("_compiled") or re.compile(rule["pattern"], re.IGNORECASE)
         for idx, line in enumerate(text.splitlines(), start=1):
             m = regex.search(line)
             if m:
@@ -84,10 +84,51 @@ def load_custom_rules(rules_path: Path | None) -> list[dict]:
     if not rules_path:
         return []
     data = json.loads(rules_path.read_text(encoding="utf-8"))
-    return data.get("rules", []) if isinstance(data, dict) else []
+    if not isinstance(data, dict) or not isinstance(data.get("rules"), list):
+        raise ValueError("Custom rules file must be a JSON object with a 'rules' list.")
+    compiled_rules: list[dict] = []
+    for idx, rule in enumerate(data["rules"]):
+        if not isinstance(rule, dict):
+            raise ValueError(f"Custom rule at index {idx} must be a JSON object.")
+        for key in ("id", "title", "pattern"):
+            if not isinstance(rule.get(key), str) or not rule[key]:
+                raise ValueError(f"Custom rule at index {idx} missing non-empty string '{key}'.")
+        sev = rule.get("severity", "HIGH")
+        if not isinstance(sev, str):
+            raise ValueError(f"Custom rule '{rule['id']}' has non-string severity.")
+        try:
+            Severity.from_str(sev)
+        except KeyError as exc:
+            raise ValueError(f"Custom rule '{rule['id']}' has invalid severity '{sev}'.") from exc
+        try:
+            compiled = re.compile(rule["pattern"], re.IGNORECASE)
+        except re.error as exc:
+            raise ValueError(f"Custom rule '{rule['id']}' has invalid regex: {exc}") from exc
+        entry = dict(rule)
+        entry["_compiled"] = compiled
+        compiled_rules.append(entry)
+    return compiled_rules
 
 
-BINARY_SKIP_CUSTOM = {".gguf", ".pkl", ".pt", ".pth", ".bin", ".ckpt", ".pyc", ".pyo", ".zip", ".docx", ".tar", ".tgz", ".gz", ".bz2", ".xz"}
+BINARY_SKIP_CUSTOM = {
+    ".gguf",
+    ".pkl",
+    ".pickle",
+    ".pt",
+    ".pth",
+    ".bin",
+    ".ckpt",
+    ".safetensors",
+    ".pyc",
+    ".pyo",
+    ".zip",
+    ".docx",
+    ".tar",
+    ".tgz",
+    ".gz",
+    ".bz2",
+    ".xz",
+}
 
 
 def scan_file(path: Path, custom_rules: list[dict] | None = None) -> list[Finding]:
@@ -127,7 +168,9 @@ def scan_target(target: Path, custom_rules: list[dict] | None = None) -> tuple[l
     files_scanned = 0
 
     if target.is_file():
-        return scan_file(target, custom_rules), 1
+        findings = scan_file(target, custom_rules)
+        findings.sort(key=lambda f: (-int(f.severity), f.file_path, f.line or 0, f.rule_id))
+        return findings, 1
 
     root_resolved = target.resolve()
     for path in sorted(target.rglob("*")):

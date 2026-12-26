@@ -157,7 +157,7 @@ def scan_hf_config(path: Path) -> list[Finding]:
     if isinstance(data.get("added_tokens"), list):
         for item in data["added_tokens"]:
             if isinstance(item, dict) and isinstance(item.get("content"), str):
-                tok_id = item.get("id") if isinstance(item.get("id"), int) else None
+                tok_id = item.get("id") if (isinstance(item.get("id"), int) and not isinstance(item.get("id"), bool)) else None
                 added_entries.append((tok_id, item["content"]))
     if isinstance(data.get("added_tokens_decoder"), dict):
         for k, item in data["added_tokens_decoder"].items():

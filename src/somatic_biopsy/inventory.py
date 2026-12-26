@@ -44,7 +44,9 @@ def _extract_metadata(path: Path, artifact_type: str) -> dict[str, Any]:
     meta: dict[str, Any] = {}
     if artifact_type == "skill":
         try:
-            fields, _ = parse_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+            with path.open("rb") as fh:
+                head = fh.read(1024 * 1024).decode("utf-8", errors="replace")
+            fields, _ = parse_frontmatter(head)
             for key in ("name", "description", "author", "allowed-tools", "tools", "permissions"):
                 if key in fields:
                     meta[key] = fields[key]
@@ -90,11 +92,16 @@ def build_inventory(target: Path) -> dict[str, Any]:
         if not atype:
             continue
         rel = p.relative_to(base).as_posix()
+        try:
+            file_hash = sha256_file(p)
+            file_size = p.stat().st_size
+        except OSError:
+            continue
         entry: dict[str, Any] = {
             "type": atype,
             "path": rel,
-            "sha256": sha256_file(p),
-            "size": p.stat().st_size,
+            "sha256": file_hash,
+            "size": file_size,
         }
         meta = _extract_metadata(p, atype)
         if meta:

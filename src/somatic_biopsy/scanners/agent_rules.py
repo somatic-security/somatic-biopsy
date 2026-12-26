@@ -50,9 +50,11 @@ MUTABLE_BRANCH_URL_RE = re.compile(
     re.IGNORECASE,
 )
 FLOATING_SKILL_REF_RE = re.compile(
-    r"(?:(?:github|gitlab):[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@(?:main|master|HEAD|latest)\b|\b[A-Za-z0-9_.-]+(?:skill|agent|mcp|helper|plugin)[A-Za-z0-9_.-]*@(?:latest|main|master|HEAD)\b)",
+    r"(?:(?:github|gitlab):[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@(?:main|master|HEAD|latest)\b|(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]+(?:skill|agent|mcp|helper|plugin)[A-Za-z0-9_.-]*@(?:latest|main|master|HEAD)\b)",
     re.IGNORECASE,
 )
+
+MAX_STREAM_OVERLAP_BYTES = 1024
 
 
 def scan_agent_text(text: str, file_path: str) -> list[Finding]:
@@ -63,11 +65,13 @@ def scan_agent_text(text: str, file_path: str) -> list[Finding]:
     return findings
 
 
-def _scan_agent_lines(lines_iter, file_path: str, line_offset: int = 0) -> list[Finding]:
+def _scan_agent_lines(
+    lines_iter, file_path: str, line_offset: int = 0, check_frontmatter: bool = True
+) -> list[Finding]:
     """Scan an iterator of text lines without buffering an entire oversized file."""
     findings: list[Finding] = []
     frontmatter_buf: list[str] = []
-    in_frontmatter = line_offset == 0
+    in_frontmatter = check_frontmatter and line_offset == 0
     frontmatter_done = not in_frontmatter
 
     for rel_idx, raw_line in enumerate(lines_iter, start=1):
@@ -243,7 +247,10 @@ def scan_agent_file(path: Path) -> list[Finding]:
         return findings
 
     if size <= MAX_AGENT_FILE_BYTES:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return findings
         findings.extend(scan_agent_text(text, str(path)))
         return findings
 
@@ -269,19 +276,44 @@ def scan_agent_file(path: Path) -> list[Finding]:
         with path.open("rb") as fh:
             if size <= MAX_STREAM_SCAN_BYTES:
                 def _line_iter():
+                    carry = b""
                     while True:
                         raw = fh.readline(MAX_STREAM_LINE_BYTES)
                         if not raw:
                             break
-                        yield raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                        combined = carry + raw
+                        # Keep a UTF-8-aligned overlap when a single line is split across reads
+                        # so payloads/multibyte chars straddling MAX_STREAM_LINE_BYTES are not lost.
+                        if raw.endswith(b"\n"):
+                            carry = b""
+                        else:
+                            tail = combined[-MAX_STREAM_OVERLAP_BYTES:]
+                            # Skip leading UTF-8 continuation bytes (up to 3)
+                            skip = 0
+                            while skip < 3 and skip < len(tail) and (tail[skip] & 0xC0) == 0x80:
+                                skip += 1
+                            carry = tail[skip:]
+                        yield combined.decode("utf-8", errors="replace").rstrip("\r\n")
 
-                findings.extend(_scan_agent_lines(_line_iter(), str(path)))
+                stream_findings = _scan_agent_lines(_line_iter(), str(path))
+                seen: set[tuple[str, str, str]] = set()
+                for f in stream_findings:
+                    key = (f.rule_id, f.file_path, f.evidence)
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(f)
             else:
                 head = fh.read(MAX_AGENT_FILE_BYTES).decode("utf-8", errors="replace")
                 findings.extend(scan_agent_text(head, str(path)))
                 fh.seek(max(MAX_AGENT_FILE_BYTES, size - TAIL_SCAN_BYTES))
-                tail = fh.read(TAIL_SCAN_BYTES).decode("utf-8", errors="replace")
-                findings.extend(_scan_agent_lines(tail.splitlines(), str(path), line_offset=0))
+                tail_raw = fh.read(TAIL_SCAN_BYTES)
+                skip = 0
+                while skip < 3 and skip < len(tail_raw) and (tail_raw[skip] & 0xC0) == 0x80:
+                    skip += 1
+                tail = tail_raw[skip:].decode("utf-8", errors="replace")
+                findings.extend(
+                    _scan_agent_lines(tail.splitlines(), str(path), line_offset=0, check_frontmatter=False)
+                )
     except OSError:
         return findings
     return findings

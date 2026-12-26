@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -53,7 +54,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: target path does not exist: {args.target}", file=sys.stderr)
             return 2
 
-        custom_rules = load_custom_rules(args.rules)
+        try:
+            custom_rules = load_custom_rules(args.rules)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            print(f"Error: invalid custom rules file '{args.rules}': {exc}", file=sys.stderr)
+            return 2
         findings, files_scanned = scan_target(args.target, custom_rules=custom_rules)
 
         if args.format == "json":

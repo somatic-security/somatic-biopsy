@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import zipfile
+import zlib
 from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
@@ -98,7 +99,8 @@ def scan_weight_file(path: Path) -> list[Finding]:
 
     try:
         # Read up to 4 MiB for static opcode inspection without deserializing
-        raw = path.read_bytes()[: 4 * 1024 * 1024]
+        with path.open("rb") as fh:
+            raw = fh.read(4 * 1024 * 1024)
     except OSError:
         return findings
 
@@ -108,8 +110,9 @@ def scan_weight_file(path: Path) -> list[Finding]:
             with zipfile.ZipFile(path, "r") as zf:
                 for name in zf.namelist():
                     if name.endswith(".pkl") or "pickle" in name.lower():
-                        blobs_to_check.append((name, zf.read(name)[: 2 * 1024 * 1024]))
-        except zipfile.BadZipFile:
+                        with zf.open(name, "r") as zm:
+                            blobs_to_check.append((name, zm.read(2 * 1024 * 1024)))
+        except (zipfile.BadZipFile, RuntimeError, OSError, zlib.error):
             pass
     elif _is_pickle_stream(raw) or suffix in {".pkl", ".pickle"}:
         blobs_to_check.append((path.name, raw))
