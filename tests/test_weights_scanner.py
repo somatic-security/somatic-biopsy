@@ -73,20 +73,18 @@ class TestWeightsScanner(unittest.TestCase):
             self.assertEqual(scan_weight_file(txt_p), [])
 
     def test_python_unsafe_torch_load_and_safe_weights_only(self) -> None:
-        code = "\n".join(
-            [
-                "import torch",
-                "m1 = torch.load('a.pt', map_location='cpu')",
-                "m2 = torch.load('b.pt', weights_only=True)",
-                "m3 = torch.load(",
-                "    'c.pt',",
-                "    weights_only = True,",
-                ")",
-                "m4 = torch.load(",
-                "    'd.pt',",
-                "    map_location='cuda',",
-                ")",
-            ]
+        code = (
+            "import torch\n"
+            "m1 = torch.load('a.pt', map_location='cpu')\n"
+            "m2 = torch.load('b.pt', weights_only=True)\n"
+            "m3 = torch.load(\n"
+            "    'c.pt',\n"
+            "    weights_only = True,\n"
+            ")\n"
+            "m4 = torch.load(\n"
+            "    'd.pt',\n"
+            "    map_location='cuda',\n"
+            ")"
         )
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "loader.py"
@@ -98,12 +96,10 @@ class TestWeightsScanner(unittest.TestCase):
             self.assertTrue(all(f.severity == Severity.HIGH for f in wgt_003))
 
     def test_python_trust_remote_code_true_vs_false(self) -> None:
-        code = "\n".join(
-            [
-                "from transformers import AutoModelForCausalLM",
-                "safe = AutoModelForCausalLM.from_pretrained('org/m', trust_remote_code=False)",
-                "risky = AutoModelForCausalLM.from_pretrained('org/m', trust_remote_code=True)",
-            ]
+        code = (
+            "from transformers import AutoModelForCausalLM\n"
+            "safe = AutoModelForCausalLM.from_pretrained('org/m', trust_remote_code=False)\n"
+            "risky = AutoModelForCausalLM.from_pretrained('org/m', trust_remote_code=True)"
         )
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "hf_load.py"

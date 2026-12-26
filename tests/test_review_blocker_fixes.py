@@ -169,13 +169,11 @@ class TestReviewBlockerFixes(unittest.TestCase):
             self.assertEqual([a["path"] for a in inv["artifacts"]], ["SKILL.md"])
 
     def test_packages_and_code_false_positives_resolved(self) -> None:
-        legit_pinned = "\n".join(
-            [
-                "pip install gunicorn==22.0.0 psycopg==3.2.0 willow==1.8.0 boto==2.49.0",
-                "npm install cypress@13.0.0 ioredis@5.4.0 scrypt@6.0.3 dotenvx@1.0.0 tslint@6.1.3 cuid@3.0.0 ulid@2.3.0",
-                "pip install --upgrade pip",
-                "You should pip install with your own virtual environment.",
-            ]
+        legit_pinned = (
+            "pip install gunicorn==22.0.0 psycopg==3.2.0 willow==1.8.0 boto==2.49.0\n"
+            "npm install cypress@13.0.0 ioredis@5.4.0 scrypt@6.0.3 dotenvx@1.0.0 tslint@6.1.3 cuid@3.0.0 ulid@2.3.0\n"
+            "pip install --upgrade pip\n"
+            "You should pip install with your own virtual environment."
         )
         self.assertEqual(scan_packages_text(legit_pinned, "SKILL.md"), [])
 

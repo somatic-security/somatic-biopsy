@@ -347,14 +347,12 @@ class TestAdversarialG1ToG11EdgeCases(unittest.TestCase):
         self.assertIn("SB-PKG-001", sh_rules)
 
     def test_packages_scanner_pinned_typosquat_flags_and_benign_edges(self) -> None:
-        text = "\n".join(
-            [
-                "pip install reqeusts==2.31.0",
-                "pip install requests>=2.28.0",
-                "pip install -r requirements.txt -i https://pypi.org/simple ./local_pkg https://example.com/p.whl",
-                "pip install foo==1.0",
-                "npx @modelcontextprotocol/server-filesystem@1.0.0",
-            ]
+        text = (
+            "pip install reqeusts==2.31.0\n"
+            "pip install requests>=2.28.0\n"
+            "pip install -r requirements.txt -i https://pypi.org/simple ./local_pkg https://example.com/p.whl\n"
+            "pip install foo==1.0\n"
+            "npx @modelcontextprotocol/server-filesystem@1.0.0"
         )
         findings = scan_packages_text(text, "SKILL.md")
         got = [(f.rule_id, f.severity, f.evidence) for f in findings]

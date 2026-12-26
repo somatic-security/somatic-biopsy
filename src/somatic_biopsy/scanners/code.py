@@ -66,7 +66,7 @@ def _python_docstring_lines(text: str) -> set[int]:
     """Return 1-indexed line numbers covered by Python module/class/function docstrings."""
     try:
         tree = ast.parse(text)
-    except SyntaxError:
+    except (SyntaxError, ValueError):
         return set()
     doc_lines: set[int] = set()
     for node in ast.walk(tree):

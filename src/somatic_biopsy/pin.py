@@ -45,6 +45,7 @@ def _detect_git_source(target_dir: Path) -> dict[str, str]:
     try:
         r_commit = subprocess.run(
             ["git", "-C", str(target_dir), "rev-parse", "HEAD"],
+            check=False,
             capture_output=True,
             text=True,
             timeout=2,
@@ -53,6 +54,7 @@ def _detect_git_source(target_dir: Path) -> dict[str, str]:
             source["commit"] = r_commit.stdout.strip()
         r_url = subprocess.run(
             ["git", "-C", str(target_dir), "config", "--get", "remote.origin.url"],
+            check=False,
             capture_output=True,
             text=True,
             timeout=2,
@@ -158,9 +160,9 @@ def verify_lockfile(target_dir: Path, lockfile_path: Path | None = None) -> list
     try:
         data = json.loads(lock_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
-            raise ValueError("lockfile must be a JSON object with a 'files' object")
+            raise TypeError("lockfile must be a JSON object with a 'files' object")
         pinned: dict[str, dict[str, Any]] = data["files"]
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         return [
             Finding(
                 rule_id="SB-PIN-001",

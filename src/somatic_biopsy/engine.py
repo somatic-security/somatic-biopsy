@@ -103,11 +103,11 @@ def load_custom_rules(rules_path: Path | None) -> list[dict]:
         return []
     data = json.loads(rules_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("rules"), list):
-        raise ValueError("Custom rules file must be a JSON object with a 'rules' list.")
+        raise ValueError("Custom rules file must be a JSON object with a 'rules' list.")  # noqa: TRY004
     compiled_rules: list[dict] = []
     for idx, rule in enumerate(data["rules"]):
         if not isinstance(rule, dict):
-            raise ValueError(f"Custom rule at index {idx} must be a JSON object.")
+            raise ValueError(f"Custom rule at index {idx} must be a JSON object.")  # noqa: TRY004
         for key in ("id", "title", "pattern"):
             if not isinstance(rule.get(key), str) or not rule[key]:
                 raise ValueError(f"Custom rule at index {idx} missing non-empty string '{key}'.")
@@ -119,7 +119,7 @@ def load_custom_rules(rules_path: Path | None) -> list[dict]:
                 )
         sev = rule.get("severity", "HIGH")
         if not isinstance(sev, str):
-            raise ValueError(f"Custom rule '{rule['id']}' has non-string severity.")
+            raise ValueError(f"Custom rule '{rule['id']}' has non-string severity.")  # noqa: TRY004
         try:
             Severity.from_str(sev)
         except KeyError as exc:

@@ -297,8 +297,7 @@ def _damerau_levenshtein(a: str, b: str, max_dist: int = 2) -> int:
             if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1] and prev2 is not None:
                 val = min(val, prev2[j - 2] + 1)
             curr[j] = val
-            if val < row_min:
-                row_min = val
+            row_min = min(row_min, val)
         if row_min > max_dist:
             return max_dist + 1
         prev2 = prev

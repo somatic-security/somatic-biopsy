@@ -31,7 +31,7 @@ def scan_hf_config_text(text: str, file_path: str) -> list[Finding]:
     findings: list[Finding] = []
     try:
         data = json.loads(text)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return findings
 
     if not isinstance(data, dict):

@@ -7,7 +7,11 @@ from pathlib import Path
 
 from somatic_biopsy import __version__
 from somatic_biopsy.engine import load_custom_rules, scan_target
-from somatic_biopsy.inventory import build_inventory, format_inventory_json, format_inventory_sarif
+from somatic_biopsy.inventory import (
+    build_inventory,
+    format_inventory_json,
+    format_inventory_sarif,
+)
 from somatic_biopsy.models import Severity
 from somatic_biopsy.pin import create_lockfile
 from somatic_biopsy.reporters import format_json, format_sarif, format_terminal

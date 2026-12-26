@@ -14,7 +14,11 @@ from pathlib import Path
 from unittest import mock
 
 from somatic_biopsy.cli import main
-from somatic_biopsy.engine import is_scanned_artifact_path, load_custom_rules, scan_target
+from somatic_biopsy.engine import (
+    is_scanned_artifact_path,
+    load_custom_rules,
+    scan_target,
+)
 from somatic_biopsy.inventory import build_inventory, format_inventory_sarif
 from somatic_biopsy.models import Finding, Severity
 from somatic_biopsy.pin import create_lockfile, verify_lockfile

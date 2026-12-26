@@ -61,9 +61,7 @@ def _has_matching_source(pyc_path: Path) -> bool:
     base = re.sub(r"(?:\.cpython-\d+)?\.py[co]$", "", stem, flags=re.IGNORECASE)
     if (pyc_path.parent / f"{base}.py").is_file():
         return True
-    if pyc_path.parent.name == "__pycache__" and (pyc_path.parent.parent / f"{base}.py").is_file():
-        return True
-    return False
+    return pyc_path.parent.name == "__pycache__" and (pyc_path.parent.parent / f"{base}.py").is_file()
 
 
 def scan_bytecode_bytes(raw: bytes, virtual_path: str, has_source: bool = False) -> list[Finding]:
