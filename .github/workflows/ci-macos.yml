@@ -1,0 +1,64 @@
+name: CI (macOS arm64)
+
+on:
+  schedule:
+    # Nightly run (off-minute to avoid top-of-hour hosted runner spikes).
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      # Cap concurrent Apple Silicon VM requests to reduce hosted queue timeouts.
+      max-parallel: 2
+      matrix:
+        os: [macos-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository (SHA-256 compatible)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -b main --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_REF}"
+          git checkout FETCH_HEAD
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install somatic-biopsy
+        run: pip install .
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: CLI smoke tests (clean pass, vulnerable fail, SARIF 2.1.0)
+        shell: bash
+        run: |
+          biopsy --version
+          biopsy scan examples/clean/ --no-color
+          if biopsy scan examples/vulnerable/ --no-color; then
+            echo "Expected non-zero exit code on vulnerable fixtures" >&2
+            exit 1
+          fi
+          biopsy scan examples/vulnerable/ --format sarif --output biopsy.sarif --fail-on none
+          python -c 'import json; d=json.load(open("biopsy.sarif")); assert d["version"]=="2.1.0" and len(d["runs"][0]["results"])>0'

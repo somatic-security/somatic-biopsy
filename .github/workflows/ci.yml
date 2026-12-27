@@ -19,7 +19,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS arm64 runs in .github/workflows/ci-macos.yml (nightly/release/manual)
+        # so hosted runner capacity constraints do not flake PRs or the main CI badge.
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
 
     steps:
