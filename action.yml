@@ -22,7 +22,13 @@ runs:
         python-version: "3.11"
     - name: Install somatic-biopsy
       shell: bash
-      run: pip install .
+      env:
+        BIOPSY_ACTION_PATH: ${{ github.action_path }}
+      run: pip install --no-deps "$BIOPSY_ACTION_PATH"
     - name: Run Somatic Biopsy
       shell: bash
-      run: biopsy scan "${{ inputs.target }}" --format sarif --output "${{ inputs.sarif-file }}" --fail-on "${{ inputs.fail-on }}"
+      env:
+        BIOPSY_TARGET: ${{ inputs.target }}
+        BIOPSY_SARIF_FILE: ${{ inputs.sarif-file }}
+        BIOPSY_FAIL_ON: ${{ inputs.fail-on }}
+      run: biopsy scan "$BIOPSY_TARGET" --format sarif --output "$BIOPSY_SARIF_FILE" --fail-on "$BIOPSY_FAIL_ON"

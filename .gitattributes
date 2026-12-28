@@ -1,4 +1,8 @@
-# Preserve LF line endings in workflow and action YAML files across platforms.
+# Preserve LF line endings in workflow, action, packaging, and source files across platforms.
 *.yml text eol=lf
 *.yaml text eol=lf
 *.sh text eol=lf
+*.py text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+MANIFEST.in text eol=lf
