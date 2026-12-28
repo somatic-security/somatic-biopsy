@@ -50,12 +50,40 @@ detect_platform() {
   esac
 }
 
+strip_trailing_seps() {
+  val="$1"
+  while [ "${#val}" -gt 1 ]; do
+    case "$val" in
+      */|*\\)
+        val="${val%?}"
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
+  printf '%s\n' "$val"
+}
+
+normalize_path() {
+  val=$(strip_trailing_seps "$1")
+  if [ "$PLATFORM" = "windows" ] && command -v cygpath >/dev/null 2>&1; then
+    val=$(cygpath -u "$val" 2>/dev/null || printf '%s\n' "$val")
+    val=$(strip_trailing_seps "$val")
+  fi
+  printf '%s\n' "$val"
+}
+
 path_contains() {
-  target_dir="$1"
+  target_dir=$(normalize_path "$1")
   rest="${PATH:-}:"
   while [ -n "$rest" ]; do
     entry="${rest%%:*}"
     rest="${rest#*:}"
+    if [ -z "$entry" ]; then
+      continue
+    fi
+    entry=$(normalize_path "$entry")
     if [ "$entry" = "$target_dir" ]; then
       return 0
     fi
@@ -99,28 +127,67 @@ print_pipx_hint() {
   esac
 }
 
+python_executable() {
+  candidate="$1"
+  command -v "$candidate" >/dev/null 2>&1 || return 1
+  if [ "$PLATFORM" = "windows" ]; then
+    "$candidate" -c 'import sys' >/dev/null 2>&1 || return 1
+  fi
+  return 0
+}
+
 resolve_python() {
+  PYTHON_BIN=""
   if [ -n "${PYTHON:-}" ]; then
-    if ! command -v "$PYTHON" >/dev/null 2>&1; then
-      printf 'Error: %s not found. Install Python 3.10 or newer and try again.\n' "$PYTHON" >&2
-      exit 1
+    if ! python_executable "$PYTHON"; then
+      printf 'Error: %s not found or not executable. Install Python 3.10 or newer and try again.\n' "$PYTHON" >&2
+      return 1
     fi
-    printf '%s\n' "$PYTHON"
+    PYTHON_BIN="$PYTHON"
     return 0
   fi
 
-  if command -v python3 >/dev/null 2>&1; then
-    printf 'python3\n'
+  if python_executable python3; then
+    PYTHON_BIN="python3"
     return 0
   fi
 
-  if [ "$PLATFORM" = "windows" ] && command -v python >/dev/null 2>&1; then
-    printf 'python\n'
-    return 0
+  if [ "$PLATFORM" = "windows" ]; then
+    if python_executable python; then
+      PYTHON_BIN="python"
+      return 0
+    fi
+    if python_executable py; then
+      PYTHON_BIN="py"
+      return 0
+    fi
   fi
 
   printf 'Error: python3 not found. Install Python 3.10 or newer and try again.\n' >&2
-  exit 1
+  return 1
+}
+
+detect_venv_layout() {
+  venv_path="$1"
+  if [ -x "$venv_path/Scripts/python.exe" ] || [ -x "$venv_path/Scripts/pip.exe" ]; then
+    VENV_BIN_DIR="$venv_path/Scripts"
+    VENV_PY="$VENV_BIN_DIR/python.exe"
+    VENV_PIP="$VENV_BIN_DIR/pip.exe"
+    VENV_BIOPSY="$VENV_BIN_DIR/biopsy.exe"
+  elif [ -x "$venv_path/bin/python" ] || [ -x "$venv_path/bin/pip" ]; then
+    VENV_BIN_DIR="$venv_path/bin"
+    VENV_PY="$VENV_BIN_DIR/python"
+    VENV_PIP="$VENV_BIN_DIR/pip"
+    VENV_BIOPSY="$VENV_BIN_DIR/biopsy"
+  elif [ -x "$venv_path/Scripts/python" ] || [ -x "$venv_path/Scripts/pip" ]; then
+    VENV_BIN_DIR="$venv_path/Scripts"
+    VENV_PY="$VENV_BIN_DIR/python"
+    VENV_PIP="$VENV_BIN_DIR/pip"
+    VENV_BIOPSY="$VENV_BIN_DIR/biopsy"
+  else
+    return 1
+  fi
+  return 0
 }
 
 try_install_pipx() {
@@ -170,8 +237,13 @@ try_install_pipx() {
       if command -v scoop >/dev/null 2>&1; then
         scoop install pipx
       else
-        py_bin=$(resolve_python)
-        "$py_bin" -m pip install --user pipx
+        if ! resolve_python; then
+          MISSING_PYTHON=1
+          return 1
+        fi
+        "$PYTHON_BIN" -m pip install --user pipx || return 1
+        PIPX_PYTHON="$PYTHON_BIN"
+        "$PYTHON_BIN" -m pipx ensurepath || printf 'Note: Could not run "%s -m pipx ensurepath"; add the Python Scripts directory to PATH manually.\n' "$PYTHON_BIN" >&2
       fi
       ;;
     *)
@@ -183,14 +255,24 @@ try_install_pipx() {
 
 install_with_pipx() {
   printf '==> Installing %s with pipx (platform: %s)...\n' "$PACKAGE" "$PLATFORM"
-  pipx install "$PACKAGE"
+  if [ -n "$PIPX_PYTHON" ]; then
+    "$PIPX_PYTHON" -m pipx install "$PACKAGE"
+  else
+    pipx install "$PACKAGE"
+  fi
   printf '==> Installed %s via pipx.\n' "$PACKAGE"
-  printf 'Run "pipx ensurepath" if biopsy is not found in a new shell.\n'
+  if [ -n "$PIPX_PYTHON" ]; then
+    printf 'Run "%s -m pipx ensurepath" and restart your shell if biopsy is not found in a new shell.\n' "$PIPX_PYTHON"
+  else
+    printf 'Run "pipx ensurepath" if biopsy is not found in a new shell.\n'
+  fi
   printf 'Verify installation: biopsy --version\n'
 }
 
 install_with_venv() {
-  PYTHON_BIN=$(resolve_python)
+  if ! resolve_python; then
+    exit 1
+  fi
 
   if ! "$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'; then
     py_ver=$("$PYTHON_BIN" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null || printf 'unknown')
@@ -207,30 +289,20 @@ install_with_venv() {
   fi
 
   if [ -n "${VENV_DIR:-}" ]; then
-    target_venv="$VENV_DIR"
+    target_venv=$(normalize_path "$VENV_DIR")
   elif [ "$PLATFORM" = "windows" ] && [ -n "${LOCALAPPDATA:-}" ]; then
-    target_venv="${LOCALAPPDATA%/}/somatic-biopsy/venv"
+    local_appdata=$(normalize_path "$LOCALAPPDATA")
+    target_venv="$local_appdata/somatic-biopsy/venv"
   elif [ -n "${HOME:-}" ]; then
-    target_venv="${HOME%/}/.local/share/somatic-biopsy/venv"
+    home_dir=$(strip_trailing_seps "$HOME")
+    target_venv="$home_dir/.local/share/somatic-biopsy/venv"
   else
     printf 'Error: HOME is not set; set VENV_DIR explicitly to choose a virtual environment path.\n' >&2
     exit 1
   fi
 
-  if [ "$PLATFORM" = "windows" ]; then
-    venv_bin_dir="$target_venv/Scripts"
-    venv_py="$venv_bin_dir/python.exe"
-    venv_pip="$venv_bin_dir/pip.exe"
-    venv_biopsy="$venv_bin_dir/biopsy.exe"
-  else
-    venv_bin_dir="$target_venv/bin"
-    venv_py="$venv_bin_dir/python"
-    venv_pip="$venv_bin_dir/pip"
-    venv_biopsy="$venv_bin_dir/biopsy"
-  fi
-
-  if [ -x "$venv_py" ] && [ -x "$venv_pip" ]; then
-    if ! "$venv_py" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'; then
+  if detect_venv_layout "$target_venv" && [ -x "$VENV_PY" ] && [ -x "$VENV_PIP" ]; then
+    if ! "$VENV_PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'; then
       printf 'Error: Existing %s uses Python older than 3.10.\n' "$target_venv" >&2
       printf 'Remove %s and re-run ./scripts/install_pip.sh.\n' "$target_venv" >&2
       exit 1
@@ -245,20 +317,24 @@ install_with_venv() {
       fi
       exit 1
     fi
+    if ! detect_venv_layout "$target_venv" || [ ! -x "$VENV_PIP" ]; then
+      printf 'Error: Could not locate python/pip in virtual environment: %s\n' "$target_venv" >&2
+      exit 1
+    fi
   fi
 
   printf '==> Installing %s into %s...\n' "$PACKAGE" "$target_venv"
-  "$venv_pip" install "$PACKAGE"
+  "$VENV_PIP" install "$PACKAGE"
 
-  if [ ! -x "$venv_biopsy" ]; then
-    printf 'Error: Expected installed executable not found: %s\n' "$venv_biopsy" >&2
+  if [ ! -x "$VENV_BIOPSY" ]; then
+    printf 'Error: Expected installed executable not found: %s\n' "$VENV_BIOPSY" >&2
     exit 1
   fi
 
   printf '==> Installed %s in %s.\n' "$PACKAGE" "$target_venv"
   printf 'Verify installation:\n'
-  printf '  "%s" --version\n' "$venv_biopsy"
-  warn_if_not_on_path "$venv_bin_dir"
+  printf '  "%s" --version\n' "$VENV_BIOPSY"
+  warn_if_not_on_path "$VENV_BIN_DIR"
 }
 
 FORCE_VENV=0
@@ -287,6 +363,9 @@ done
 
 PACKAGE="${PACKAGE:-somatic-biopsy}"
 PLATFORM=$(detect_platform)
+PYTHON_BIN=""
+PIPX_PYTHON=""
+MISSING_PYTHON=0
 
 printf '==> Detected platform: %s\n' "$PLATFORM"
 
@@ -302,9 +381,19 @@ fi
 
 if [ "$INSTALL_PIPX" -eq 1 ]; then
   printf '==> pipx not found; attempting platform installation (%s)...\n' "$PLATFORM"
-  if try_install_pipx && command -v pipx >/dev/null 2>&1; then
-    install_with_pipx
-    exit 0
+  if try_install_pipx; then
+    if command -v pipx >/dev/null 2>&1; then
+      PIPX_PYTHON=""
+      install_with_pipx
+      exit 0
+    fi
+    if [ -n "$PIPX_PYTHON" ] && "$PIPX_PYTHON" -m pipx --version >/dev/null 2>&1; then
+      install_with_pipx
+      exit 0
+    fi
+  fi
+  if [ "$MISSING_PYTHON" -eq 1 ]; then
+    exit 1
   fi
   printf '==> Falling back to isolated virtual environment...\n' >&2
 else

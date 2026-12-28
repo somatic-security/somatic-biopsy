@@ -575,3 +575,144 @@ exit 0
             )
             self.assertEqual(proc.returncode, 1)
             self.assertIn("HOME is not set", proc.stderr)
+
+    def test_cygwin_and_msys_posix_venv_layout_create_and_reuse(self) -> None:
+        for uname_out in ("CYGWIN_NT-10.0", "MSYS_NT-10.0"):
+            with self.subTest(uname=uname_out), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                stub_bin = tmp_path / "bin"
+                stub_bin.mkdir()
+                log = tmp_path / "calls.log"
+                sys_bin = _make_sys_bin(tmp_path)
+                _make_stub_uname(stub_bin, uname_out)
+                _make_stub_python(stub_bin, log, name="python3", windows_layout=False)
+                venv_dir = tmp_path / "msys_venv"
+
+                env = _base_env(
+                    tmp_path / "home",
+                    f"{stub_bin}:{sys_bin}",
+                    extra={"VENV_DIR": str(venv_dir)},
+                )
+                proc1 = subprocess.run([str(INSTALL_PIP_SCRIPT), "--venv"], env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(proc1.returncode, 0, proc1.stderr)
+                self.assertIn("Creating virtual environment", proc1.stdout)
+                self.assertTrue((venv_dir / "bin" / "biopsy").is_file())
+
+                proc2 = subprocess.run([str(INSTALL_PIP_SCRIPT), "--venv"], env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(proc2.returncode, 0, proc2.stderr)
+                self.assertIn("Reusing existing virtual environment", proc2.stdout)
+
+    def test_windows_localappdata_trailing_backslash_and_cygpath_path_match(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            stub_bin = tmp_path / "bin"
+            stub_bin.mkdir()
+            log = tmp_path / "calls.log"
+            sys_bin = _make_sys_bin(tmp_path)
+            _make_stub_uname(stub_bin, "MINGW64_NT-10.0")
+            _make_stub_python(stub_bin, log, name="python", windows_layout=True)
+
+            mapped_local = tmp_path / "Local"
+            mapped_local.mkdir()
+            win_local = r"C:\Users\alice\AppData\Local"
+            _write_executable(
+                stub_bin / "cygpath",
+                f"""#!/bin/sh
+if [ "$1" = "-u" ]; then
+  case "$2" in
+    "{win_local}"*)
+      suffix="${{2#"{win_local}"}}"
+      printf '%s%s\\n' "{mapped_local}" "$suffix"
+      exit 0
+      ;;
+  esac
+  printf '%s\\n' "$2"
+  exit 0
+fi
+exit 1
+""",
+            )
+            expected_scripts = mapped_local / "somatic-biopsy" / "venv" / "Scripts"
+            proc = subprocess.run(
+                [str(INSTALL_PIP_SCRIPT), "--venv"],
+                env=_base_env(
+                    tmp_path / "home",
+                    f"{expected_scripts}:{stub_bin}:{sys_bin}",
+                    extra={"LOCALAPPDATA": win_local + "\\"},
+                ),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertNotIn("\\\\", proc.stdout)
+            self.assertNotIn("\\/", proc.stdout)
+            self.assertNotIn("not on your PATH", proc.stderr)
+            self.assertTrue((expected_scripts / "biopsy.exe").is_file())
+
+    def test_windows_install_pipx_without_scoop_uses_module_and_skips_store_stub(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            stub_bin = tmp_path / "bin"
+            stub_bin.mkdir()
+            log = tmp_path / "calls.log"
+            sys_bin = _make_sys_bin(tmp_path)
+            _make_stub_uname(stub_bin, "MINGW64_NT-10.0")
+
+            # Simulate non-functional Microsoft Store python3 alias stub
+            _write_executable(stub_bin / "python3", "#!/bin/sh\nexit 49\n")
+
+            # Functional py launcher (no python either -> falls through python3 -> python -> py)
+            _write_executable(
+                stub_bin / "py",
+                f"""#!/bin/sh
+if [ "$1" = "-c" ]; then
+  exit 0
+fi
+printf 'py %s\\n' "$*" >> "{log}"
+exit 0
+""",
+            )
+            proc = subprocess.run(
+                [str(INSTALL_PIP_SCRIPT), "--install-pipx"],
+                env=_base_env(tmp_path / "home", f"{stub_bin}:{sys_bin}"),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertNotIn("Falling back to isolated virtual environment", proc.stderr)
+            self.assertEqual(
+                log.read_text(encoding="utf-8").splitlines(),
+                [
+                    "py -m pip install --user pipx",
+                    "py -m pipx ensurepath",
+                    "py -m pipx --version",
+                    "py -m pipx install somatic-biopsy",
+                ],
+            )
+            self.assertIn('py -m pipx ensurepath', proc.stdout)
+
+    def test_windows_install_pipx_missing_python_reports_error_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            stub_bin = tmp_path / "bin"
+            stub_bin.mkdir()
+            sys_bin = _make_sys_bin(tmp_path)
+            _make_stub_uname(stub_bin, "MINGW64_NT-10.0")
+            # Non-functional python3 Store stub and no python/py
+            _write_executable(stub_bin / "python3", "#!/bin/sh\nexit 49\n")
+
+            proc = subprocess.run(
+                [str(INSTALL_PIP_SCRIPT), "--install-pipx"],
+                env=_base_env(tmp_path / "home", f"{stub_bin}:{sys_bin}"),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertEqual(
+                proc.stderr.count("python3 not found"),
+                1,
+                proc.stderr,
+            )

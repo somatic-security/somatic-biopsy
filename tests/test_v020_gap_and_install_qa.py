@@ -292,7 +292,7 @@ exit 0
                 ["py-pip -m pip install --user pipx", "pipx install somatic-biopsy"],
             )
 
-        # Case 2: pip succeeds but pipx not yet on PATH -> falls back to venv
+        # Case 2: pip succeeds but pipx not yet on PATH -> installs via python -m pipx
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             b = t / "bin"
@@ -309,8 +309,10 @@ exit 0
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertIn("Falling back to isolated virtual environment", proc.stderr)
-            self.assertIn("pip install somatic-biopsy", log.read_text(encoding="utf-8").splitlines())
+            self.assertNotIn("Falling back to isolated virtual environment", proc.stderr)
+            self.assertIn("python -m pipx ensurepath", proc.stdout)
+            self.assertIn("py-pip -m pip install --user pipx", log.read_text(encoding="utf-8").splitlines())
+            self.assertNotIn("pip install somatic-biopsy", log.read_text(encoding="utf-8").splitlines())
 
         # Case 3: pip fails -> falls back to venv
         with tempfile.TemporaryDirectory() as tmp:
