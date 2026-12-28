@@ -71,21 +71,44 @@ See [validation/GAP-ANALYSIS.md](validation/GAP-ANALYSIS.md) for the full OWASP 
 
 ## 30-Second Quickstart
 
-Requires Python 3.10+ with zero external runtime dependencies.
+Requires Python 3.10+ (with `venv`) and zero external runtime dependencies. Modern Linux distributions enforce [PEP 668](https://peps.python.org/pep-0668/) (`externally-managed-environment`), so the setup script creates a local `.venv` and links `biopsy` and `somatic-biopsy` into `~/.local/bin`:
 
 ```bash
 git clone https://github.com/somatic-security/somatic-biopsy
-cd somatic-biopsy && pip install -e .
+cd somatic-biopsy
+./scripts/install.sh
+```
 
-# Run against the built-in poisoned demo fixtures (exit 1)
-biopsy scan examples/vulnerable/
+[`scripts/install.sh`](scripts/install.sh) verifies Python 3.10+ and `venv` support, creates or reuses `.venv`, installs the package in editable mode inside `.venv`, links `biopsy` and `somatic-biopsy` into `~/.local/bin`, warns if `~/.local/bin` is not on your `PATH`, and verifies the built-in fixtures.
 
-# Verify clean configs pass (exit 0)
-biopsy scan examples/clean/
+Prefer cloning and running the local script rather than piping remote scripts directly into a shell (`curl | sh`): you get an inspectable file tied to the exact checkout, and `scripts/install.sh` refuses to run outside a repository root.
+
+Verify your installation manually (expected exit codes shown):
+
+```bash
+# Clean configs pass (exit 0)
+biopsy scan examples/clean/ --no-color
+
+# Built-in poisoned demo fixtures are flagged (exit 1)
+biopsy scan examples/vulnerable/ --no-color
 
 # Emit SARIF 2.1.0 for GitHub Code Scanning
 biopsy scan . --format sarif --output biopsy.sarif
 ```
+
+<details>
+<summary>Manual virtual environment setup (alternative)</summary>
+
+```bash
+git clone https://github.com/somatic-security/somatic-biopsy
+cd somatic-biopsy
+python3 -m venv .venv
+.venv/bin/pip install -e .
+.venv/bin/biopsy scan examples/clean/ --no-color       # expect exit 0
+.venv/bin/biopsy scan examples/vulnerable/ --no-color  # expect exit 1
+```
+
+</details>
 
 You can also run directly from a checkout without installing:
 
