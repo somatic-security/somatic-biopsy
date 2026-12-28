@@ -10,6 +10,7 @@ class TestPackagesScanner(unittest.TestCase):
     def test_pinned_known_good_packages_zero_findings(self) -> None:
         text = (
             "Run `pip install requests==2.32.3 pydantic==2.9.0`\n"
+            "Run `pip install --user pipx==1.7.1`\n"
             "Run `npm install express@4.21.0 zod@3.23.8`\n"
             "Run `pip install -r requirements.txt`\n"
             "Run `pip install ./local_pkg`\n"

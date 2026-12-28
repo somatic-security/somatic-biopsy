@@ -91,6 +91,7 @@ POPULAR_PYPI = {
     "willow",
     "boto",
     "pip",
+    "pipx",
     "setuptools",
     "wheel",
     "poetry",

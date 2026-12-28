@@ -16,7 +16,7 @@ from somatic_biopsy.cli import main as cli_main
 from somatic_biopsy.scanners.code import scan_code_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install.sh"
+INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install_source.sh"
 README_PATH = REPO_ROOT / "README.md"
 
 
@@ -33,7 +33,7 @@ def _make_fake_repo(root: Path, clean_rc: int = 0, vuln_rc: int = 1, create_venv
     (repo / "examples" / "vulnerable").mkdir(parents=True)
     (repo / "pyproject.toml").write_text("[project]\nname = 'somatic-biopsy'\n", encoding="utf-8")
 
-    script_copy = repo / "scripts" / "install.sh"
+    script_copy = repo / "scripts" / "install_source.sh"
     shutil.copy2(INSTALL_SCRIPT, script_copy)
     script_copy.chmod(script_copy.stat().st_mode | stat.S_IXUSR)
 
@@ -172,13 +172,13 @@ def _make_env(home: Path | None, path: str | None, python_bin: str | None = None
 
 class TestInstallScriptContract(unittest.TestCase):
     def test_script_exists_lf_only_executable_and_biopsy_clean(self) -> None:
-        self.assertTrue(INSTALL_SCRIPT.is_file(), "Missing scripts/install.sh")
+        self.assertTrue(INSTALL_SCRIPT.is_file(), "Missing scripts/install_source.sh")
         raw = INSTALL_SCRIPT.read_bytes()
-        self.assertNotIn(b"\r", raw, "scripts/install.sh must use LF line endings")
-        self.assertTrue(raw.startswith(b"#!/bin/sh\n"), "scripts/install.sh must start with #!/bin/sh")
+        self.assertNotIn(b"\r", raw, "scripts/install_source.sh must use LF line endings")
+        self.assertTrue(raw.startswith(b"#!/bin/sh\n"), "scripts/install_source.sh must start with #!/bin/sh")
         if os.name != "nt":
             mode = INSTALL_SCRIPT.stat().st_mode
-            self.assertTrue(mode & stat.S_IXUSR, "scripts/install.sh must be executable")
+            self.assertTrue(mode & stat.S_IXUSR, "scripts/install_source.sh must be executable")
         self.assertEqual(scan_code_file(INSTALL_SCRIPT), [])
 
     def test_readme_quickstart_uses_install_script_and_avoids_bare_pip(self) -> None:
@@ -191,10 +191,17 @@ class TestInstallScriptContract(unittest.TestCase):
         self.assertIsNotNone(match, "Missing '## 30-Second Quickstart' section in README.md")
         section = match.group(1)
 
-        self.assertIn("./scripts/install.sh", section)
-        self.assertIn("scripts/install.sh", section)
+        self.assertNotIn("scripts/install.sh", section)
+        self.assertIn("./scripts/install_source.sh", section)
+        self.assertIn("scripts/install_source.sh", section)
+        self.assertIn("./scripts/install_pip.sh", section)
+        self.assertIn("scripts/install_pip.sh", section)
+        self.assertIn("pipx", section)
         self.assertIn("PEP 668", section)
         self.assertIn("externally-managed-environment", section)
+        self.assertIn("#### Linux", section)
+        self.assertIn("#### macOS", section)
+        self.assertIn("#### Windows", section)
         self.assertIn("python3 -m venv .venv", section)
         self.assertIn(".venv/bin/pip install -e .", section)
         self.assertIn("examples/clean/ --no-color", section)
@@ -209,7 +216,9 @@ class TestInstallScriptContract(unittest.TestCase):
 
         code_blocks = "\n".join(re.findall(r"```[a-zA-Z]*\n(.*?)```", section, flags=re.DOTALL))
         self.assertNotRegex(code_blocks, re.compile(r"curl\b.*\|\s*(?:ba)?sh", re.IGNORECASE))
-        self.assertIn("./scripts/install.sh", code_blocks)
+        self.assertIn("./scripts/install_source.sh", code_blocks)
+        self.assertIn("./scripts/install_pip.sh", code_blocks)
+        self.assertIn("pipx install somatic-biopsy", code_blocks)
         self.assertIn("python3 -m venv .venv", code_blocks)
         self.assertIn(".venv/bin/pip install -e .", code_blocks)
         self.assertIn("PYTHONPATH=src python3 -m somatic_biopsy.cli scan examples/clean/ --no-color", code_blocks)
@@ -219,7 +228,7 @@ class TestInstallScriptContract(unittest.TestCase):
         if git_bin is None or not (REPO_ROOT / ".git").exists():
             self.skipTest("git checkout unavailable")
         proc = subprocess.run(
-            [git_bin, "ls-files", "-s", "--", "scripts/install.sh"],
+            [git_bin, "ls-files", "-s", "--", "scripts/install_source.sh"],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
@@ -227,7 +236,7 @@ class TestInstallScriptContract(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         line = proc.stdout.strip()
-        self.assertTrue(line, "scripts/install.sh must be tracked in git")
+        self.assertTrue(line, "scripts/install_source.sh must be tracked in git")
         mode = line.split()[0]
         self.assertEqual(mode, "100755", f"Expected git mode 100755, got {mode!r}")
 
@@ -283,7 +292,7 @@ class TestInstallScriptBehavior(unittest.TestCase):
     def test_fails_cleanly_outside_repository_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            standalone = tmp_path / "install.sh"
+            standalone = tmp_path / "install_source.sh"
             shutil.copy2(INSTALL_SCRIPT, standalone)
             standalone.chmod(standalone.stat().st_mode | stat.S_IXUSR)
 
@@ -341,7 +350,7 @@ exit 0
 """,
             )
             proc = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path, python_bin=str(old_py)),
                 capture_output=True,
@@ -363,7 +372,7 @@ esac
 """,
             )
             proc = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path, python_bin=str(no_venv_py)),
                 capture_output=True,
@@ -418,7 +427,7 @@ exit 0
 
             # First run: creates .venv, links binaries, warns about missing PATH entry
             proc1 = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=tmp_path,
                 env=_make_env(home, base_path, python_bin=str(fake_py)),
                 capture_output=True,
@@ -449,7 +458,7 @@ exit 0
             biopsy_link.unlink()
             biopsy_link.symlink_to(tmp_path / "nonexistent-target")
             proc2 = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, f"{local_bin}:{base_path}", python_bin=str(fake_py)),
                 capture_output=True,
@@ -474,7 +483,7 @@ exit 0
             existing.write_text("user binary\n", encoding="utf-8")
 
             proc = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path),
                 capture_output=True,
@@ -494,7 +503,7 @@ exit 0
                 tmp_path = Path(tmp)
                 repo = _make_fake_repo(tmp_path, clean_rc=clean_rc, vuln_rc=vuln_rc)
                 proc = subprocess.run(
-                    [str(repo / "scripts" / "install.sh")],
+                    [str(repo / "scripts" / "install_source.sh")],
                     cwd=repo,
                     env=_make_env(tmp_path / "home", base_path),
                     capture_output=True,
@@ -532,7 +541,7 @@ exit 0
 
             # Symlink placed outside repo root invoked from outside repo fails cleanly
             ext_link = tmp_path / "install-link.sh"
-            ext_link.symlink_to(repo / "scripts" / "install.sh")
+            ext_link.symlink_to(repo / "scripts" / "install_source.sh")
             proc_sym = subprocess.run(
                 [str(ext_link)],
                 cwd=tmp_path,
@@ -556,11 +565,11 @@ exit 0
             self.assertEqual(proc_in.returncode, 0, proc_in.stderr.decode("utf-8", "replace"))
             self.assertIn(b"Verification passed", proc_in.stdout)
 
-            # Running ./install.sh from repo/scripts with hostile CDPATH set still resolves repo root
+            # Running ./install_source.sh from repo/scripts with hostile CDPATH set still resolves repo root
             decoy_dir = tmp_path / "decoy"
             decoy_dir.mkdir()
             proc_sub = subprocess.run(
-                ["./install.sh"],
+                ["./install_source.sh"],
                 cwd=repo / "scripts",
                 env=_make_env(
                     home,
@@ -592,7 +601,7 @@ exit 0
             # Trailing slash on HOME must not leave double slashes or break PATH match
             local_bin = home_dir / ".local" / "bin"
             proc = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=tmp_path,
                 env=_make_env(None, f"{local_bin}:{base_path}", python_bin=str(fake_py), extra={"HOME": f"{home_dir}/"}),
                 capture_output=True,
@@ -632,7 +641,7 @@ exit 0
                 env = _make_env(None, base_path)
                 if home_val is not None:
                     env["HOME"] = ""
-                proc = subprocess.run([str(repo / "scripts" / "install.sh")], cwd=repo, env=env, capture_output=True, text=True, check=False)
+                proc = subprocess.run([str(repo / "scripts" / "install_source.sh")], cwd=repo, env=env, capture_output=True, text=True, check=False)
                 self.assertEqual(proc.returncode, 1)
                 self.assertIn("HOME is not set", proc.stderr)
 
@@ -642,7 +651,7 @@ exit 0
             repo = _make_fake_repo(tmp_path)
             home = tmp_path / "home"
             proc_missing = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path, python_bin="definitely-missing-python399"),
                 capture_output=True,
@@ -655,7 +664,7 @@ exit 0
             unknown_py = tmp_path / "unknown_py"
             _make_fake_python_script(unknown_py, version_ok=False, version_str="")
             proc_unk = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path, python_bin=str(unknown_py)),
                 capture_output=True,
@@ -671,7 +680,7 @@ exit 0
             repo = _make_fake_repo(tmp_path, create_venv=True)
             _write_executable(repo / ".venv" / "bin" / "python", "#!/bin/sh\nexit 1\n")
             proc_old_venv = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(tmp_path / "home", base_path),
                 capture_output=True,
@@ -691,7 +700,7 @@ exit 0
             fake_py = tmp_path / "fake_py"
             _make_fake_python_script(fake_py)
             proc_partial = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(tmp_path / "home", base_path, python_bin=str(fake_py)),
                 capture_output=True,
@@ -718,7 +727,7 @@ exit 0
                 fake_py = tmp_path / "fake_py"
                 _make_fake_python_script(fake_py, **py_kwargs)
                 proc = subprocess.run(
-                    [str(repo / "scripts" / "install.sh")],
+                    [str(repo / "scripts" / "install_source.sh")],
                     cwd=repo,
                     env=_make_env(home, base_path, python_bin=str(fake_py)),
                     capture_output=True,
@@ -739,7 +748,7 @@ exit 0
             local_bin = home / ".local" / "bin"
             (local_bin / "biopsy").mkdir(parents=True)
             proc_dir = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path),
                 capture_output=True,
@@ -759,7 +768,7 @@ exit 0
             sb_existing = local_bin / "somatic-biopsy"
             sb_existing.write_text("custom wrapper\n", encoding="utf-8")
             proc_sb = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path),
                 capture_output=True,
@@ -792,7 +801,7 @@ exit 0
             for label, path_val, expect_warning in cases:
                 with self.subTest(case=label):
                     proc = subprocess.run(
-                        [str(repo / "scripts" / "install.sh")],
+                        [str(repo / "scripts" / "install_source.sh")],
                         cwd=repo,
                         env=_make_env(home, path_val, python_bin=str(fake_py)),
                         capture_output=True,
@@ -822,7 +831,7 @@ exit 99
 """,
             )
             proc = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, f"{shadow_dir}:{base_path}"),
                 capture_output=True,
@@ -830,7 +839,7 @@ exit 99
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertFalse(sentinel.exists(), "install.sh must invoke $BIN_DIR/biopsy, not PATH shadow")
+            self.assertFalse(sentinel.exists(), "install_source.sh must invoke $BIN_DIR/biopsy, not PATH shadow")
             self.assertIn("Verification passed", proc.stdout)
 
     def test_command_substitution_single_quotes_and_home_glob_chars(self) -> None:
@@ -852,7 +861,7 @@ exit 99
 
             # HOME with '*' must NOT glob-match 'homeXuser/.local/bin' on PATH
             proc_warn = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=tmp_path,
                 env=_make_env(glob_home, f"{decoy_local_bin}:{base_path}", python_bin=str(fake_py)),
                 capture_output=True,
@@ -866,7 +875,7 @@ exit 99
             # Literal match for 'home*user/.local/bin' suppresses the warning
             actual_local_bin = glob_home / ".local" / "bin"
             proc_ok = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=tmp_path,
                 env=_make_env(glob_home, f"{actual_local_bin}:{base_path}", python_bin=str(fake_py)),
                 capture_output=True,
@@ -898,7 +907,7 @@ exit 99
             (local_bin / "biopsy").symlink_to(target_dir)
 
             proc = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path),
                 capture_output=True,
@@ -919,7 +928,7 @@ exit 99
             local_dir.mkdir(parents=True)
             (local_dir / "bin").write_text("not a dir\n", encoding="utf-8")
             proc = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path),
                 capture_output=True,
@@ -937,7 +946,7 @@ exit 99
             fake_py = tmp_path / "fake_py"
             _make_fake_python_script(fake_py)
             proc = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path, python_bin=str(fake_py)),
                 capture_output=True,
@@ -954,7 +963,7 @@ exit 99
             home = tmp_path / "home"
             repo = _make_fake_repo(tmp_path)
             proc = subprocess.run(
-                [str(repo / "scripts" / "install.sh")],
+                [str(repo / "scripts" / "install_source.sh")],
                 cwd=repo,
                 env=_make_env(home, base_path, python_bin=str(tmp_path)),
                 capture_output=True,
@@ -976,7 +985,7 @@ exit 99
             sibling.mkdir()
 
             proc_multi = subprocess.run(
-                [str(repo / "scripts" / "install.sh"), "--foo", "bar"],
+                [str(repo / "scripts" / "install_source.sh"), "--foo", "bar"],
                 cwd=repo,
                 env=_make_env(home, base_path),
                 capture_output=True,
@@ -987,7 +996,7 @@ exit 99
             self.assertIn("Unexpected argument", proc_multi.stderr)
 
             proc_sh = subprocess.run(
-                [sh_bin, "scripts/install.sh"],
+                [sh_bin, "scripts/install_source.sh"],
                 cwd=repo,
                 env=_make_env(home, base_path),
                 capture_output=True,
@@ -998,7 +1007,7 @@ exit 99
             self.assertIn("Verification passed", proc_sh.stdout)
 
             proc_rel = subprocess.run(
-                ["../repo/scripts/install.sh"],
+                ["../repo/scripts/install_source.sh"],
                 cwd=sibling,
                 env=_make_env(home, base_path),
                 capture_output=True,

@@ -7,7 +7,7 @@ set -eu
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/install.sh
+Usage: ./scripts/install_source.sh
 
 Creates or reuses .venv in the repository root, installs somatic-biopsy in
 editable mode inside .venv, links biopsy and somatic-biopsy into ~/.local/bin,
@@ -58,7 +58,7 @@ link_command() {
 
   if [ -e "$dest_path" ] && [ ! -L "$dest_path" ]; then
     printf 'Error: Refusing to overwrite existing non-symlink file: %s\n' "$dest_path" >&2
-    printf 'Remove or rename it and re-run ./scripts/install.sh.\n' >&2
+    printf 'Remove or rename it and re-run ./scripts/install_source.sh.\n' >&2
     exit 1
   fi
 
@@ -82,11 +82,11 @@ fi
 if ! REPO_ROOT=$(resolve_repo_root); then
   cat >&2 <<'EOF'
 Error: Could not locate the somatic-biopsy repository root.
-Clone the repository, inspect scripts/install.sh, and run it locally:
+Clone the repository, inspect scripts/install_source.sh, and run it locally:
 
   git clone https://github.com/somatic-security/somatic-biopsy
   cd somatic-biopsy
-  ./scripts/install.sh
+  ./scripts/install_source.sh
 EOF
   exit 1
 fi
@@ -121,7 +121,7 @@ VENV_PIP="$VENV_DIR/bin/pip"
 if [ -x "$VENV_PY" ] && [ -x "$VENV_PIP" ]; then
   if ! "$VENV_PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'; then
     printf 'Error: Existing %s uses Python older than 3.10.\n' "$VENV_DIR" >&2
-    printf 'Remove %s and re-run ./scripts/install.sh.\n' "$VENV_DIR" >&2
+    printf 'Remove %s and re-run ./scripts/install_source.sh.\n' "$VENV_DIR" >&2
     exit 1
   fi
   printf '==> Reusing existing virtual environment: %s\n' "$VENV_DIR"
