@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -22,8 +23,15 @@ MANIFEST_PATH = BASE_DIR / "manifest.json"
 SEV_ORDER = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
+def quote_arg(value: str) -> str:
+    """Quote a command-line path argument for the active platform shell."""
+    if os.name == "nt":
+        return subprocess.list2cmdline([value])
+    return shlex.quote(value)
+
+
 def run_biopsy(cmd_template: str, target_path: Path) -> tuple[int, dict | None, str]:
-    cmd = cmd_template.replace("{path}", shlex.quote(str(target_path)))
+    cmd = cmd_template.replace("{path}", quote_arg(str(target_path)))
     res = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
     try:
         data = json.loads(res.stdout) if res.stdout.strip() else None
@@ -84,7 +92,7 @@ def check_drift_after_pin(cmd_template: str) -> tuple[bool, str]:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "skill"
         shutil.copytree(src, work)
-        pin_cmd = f"{pin_prefix} pin {shlex.quote(str(work))}"
+        pin_cmd = f"{pin_prefix} pin {quote_arg(str(work))}"
         res_pin = subprocess.run(pin_cmd, shell=True, capture_output=True, text=True, timeout=15)
         if res_pin.returncode != 0 or not (work / "biopsy.lock").is_file():
             return False, f"pin failed (rc={res_pin.returncode})"
@@ -108,7 +116,7 @@ def check_inventory_output(cmd_template: str) -> tuple[bool, str]:
     if not target.exists():
         return False, "missing examples/clean"
     prefix = cmd_template.split(" scan ")[0]
-    inv_cmd = f"{prefix} inventory {shlex.quote(str(target))} --format json"
+    inv_cmd = f"{prefix} inventory {quote_arg(str(target))} --format json"
     res = subprocess.run(inv_cmd, shell=True, capture_output=True, text=True, timeout=15)
     if res.returncode != 0:
         return False, f"inventory failed (rc={res.returncode})"
