@@ -287,6 +287,7 @@ class TestWheelAndSdistBuildAndInstall(unittest.TestCase):
                     "--no-index",
                     "--no-deps",
                     "--no-compile",
+                    "--ignore-installed",
                     "--prefix",
                     str(prefix_dir),
                     str(wheel_path),
@@ -298,19 +299,29 @@ class TestWheelAndSdistBuildAndInstall(unittest.TestCase):
             )
             self.assertEqual(pip_proc.returncode, 0, f"pip install failed:\n{pip_proc.stdout}\n{pip_proc.stderr}")
 
-            site_candidates = list(prefix_dir.glob("lib/python*/site-packages")) + list(
-                prefix_dir.glob("local/lib/python*/dist-packages")
-            ) + list(prefix_dir.glob("local/lib/python*/site-packages")) + list(
-                prefix_dir.glob("Lib/site-packages")
-            )
-            self.assertTrue(site_candidates, f"Could not find installed site-packages under {prefix_dir}")
+            site_candidates = [
+                p.parent.parent
+                for p in prefix_dir.rglob("somatic_biopsy/__init__.py")
+                if p.is_file()
+            ]
+            if not site_candidates:
+                installed_files = sorted(str(p.relative_to(prefix_dir)) for p in prefix_dir.rglob("*"))
+                self.fail(
+                    f"Could not find installed site-packages under {prefix_dir}\n"
+                    f"pip stdout:\n{pip_proc.stdout}\n"
+                    f"contents: {installed_files}"
+                )
             site_dir = site_candidates[0]
 
+            biopsy_name = "biopsy.exe" if os.name == "nt" else "biopsy"
+            sb_name = "somatic-biopsy.exe" if os.name == "nt" else "somatic-biopsy"
             bin_dir = prefix_dir / ("Scripts" if os.name == "nt" else "bin")
-            if not bin_dir.is_dir():
-                bin_dir = prefix_dir / "local" / "bin"
-            biopsy_bin = bin_dir / ("biopsy.exe" if os.name == "nt" else "biopsy")
-            sb_bin = bin_dir / ("somatic-biopsy.exe" if os.name == "nt" else "somatic-biopsy")
+            if not (bin_dir / biopsy_name).is_file():
+                matches = [p.parent for p in prefix_dir.rglob(biopsy_name) if p.is_file()]
+                if matches:
+                    bin_dir = matches[0]
+            biopsy_bin = bin_dir / biopsy_name
+            sb_bin = bin_dir / sb_name
             self.assertTrue(biopsy_bin.is_file(), f"Missing console script: {biopsy_bin}")
             self.assertTrue(sb_bin.is_file(), f"Missing console script: {sb_bin}")
 
