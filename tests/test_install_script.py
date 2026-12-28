@@ -438,7 +438,12 @@ exit 0
             self.assertEqual(sb_link.resolve(), (repo / ".venv" / "bin" / "somatic-biopsy").resolve())
 
             pip_log = (repo / ".venv" / "pip.log").read_text(encoding="utf-8")
-            self.assertIn(f"install -e {repo.resolve()}", pip_log)
+            installed_paths = [
+                Path(line.removeprefix("install -e ")).resolve()
+                for line in pip_log.splitlines()
+                if line.startswith("install -e ")
+            ]
+            self.assertIn(repo.resolve(), installed_paths, pip_log)
 
             # Replace biopsy link with a dangling symlink and add ~/.local/bin to PATH
             biopsy_link.unlink()
@@ -602,7 +607,12 @@ exit 0
             self.assertEqual(biopsy_link.resolve(), (repo / ".venv" / "bin" / "biopsy").resolve())
             self.assertEqual(sb_link.resolve(), (repo / ".venv" / "bin" / "somatic-biopsy").resolve())
             pip_log = (repo / ".venv" / "pip.log").read_text(encoding="utf-8")
-            self.assertIn(f"install -e {repo.resolve()}", pip_log)
+            installed_paths = [
+                Path(line.removeprefix("install -e ")).resolve()
+                for line in pip_log.splitlines()
+                if line.startswith("install -e ")
+            ]
+            self.assertIn(repo.resolve(), installed_paths, pip_log)
 
     def test_env_errors_partial_venv_and_install_failures(self) -> None:
         base_path = os.environ.get("PATH", "/usr/bin:/bin")
