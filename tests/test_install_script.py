@@ -111,13 +111,16 @@ BIN
     venv_exit = 1 if venv_fail else 0
     ver_check_exit = 0 if version_ok else 1
     venv_import_exit = 0 if has_venv else 1
+    print_version_cmd = (
+        f"printf '%s\\n' '{version_str}'; exit 0" if version_str else "exit 1"
+    )
 
     script = f"""#!/bin/sh
 case "$*" in
   *sys.version_info*)
     case "$*" in
       *print*)
-        {"printf '%s\\n' '" + version_str + "'; exit 0" if version_str else "exit 1"}
+        {print_version_cmd}
         ;;
       *) exit {ver_check_exit} ;;
     esac
