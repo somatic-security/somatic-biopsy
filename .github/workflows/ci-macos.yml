@@ -17,16 +17,11 @@ concurrency:
 
 jobs:
   test:
-    name: Python ${{ matrix.python-version }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    # Run all Python versions on a single Apple Silicon VM to avoid repeated
+    # hosted runner acquisition timeouts under macOS arm64 capacity limits.
+    name: Python 3.10-3.13 (macos-latest)
+    runs-on: macos-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      # Cap concurrent Apple Silicon VM requests to reduce hosted queue timeouts.
-      max-parallel: 2
-      matrix:
-        os: [macos-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
 
     steps:
       - name: Checkout repository (SHA-256 compatible)
@@ -40,25 +35,74 @@ jobs:
           git checkout FETCH_HEAD
           git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python 3.10
+        id: py310
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.10"
 
-      - name: Install somatic-biopsy
-        run: pip install .
+      - name: Set up Python 3.11
+        id: py311
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+      - name: Set up Python 3.12
+        id: py312
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
-      - name: CLI smoke tests (clean pass, vulnerable fail, SARIF 2.1.0)
+      - name: Set up Python 3.13
+        id: py313
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install, unit test, and smoke test Python 3.10-3.13
         shell: bash
+        env:
+          PY_310: ${{ steps.py310.outputs.python-path }}
+          PY_311: ${{ steps.py311.outputs.python-path }}
+          PY_312: ${{ steps.py312.outputs.python-path }}
+          PY_313: ${{ steps.py313.outputs.python-path }}
         run: |
-          biopsy --version
-          biopsy scan examples/clean/ --no-color
-          if biopsy scan examples/vulnerable/ --no-color; then
-            echo "Expected non-zero exit code on vulnerable fixtures" >&2
-            exit 1
-          fi
-          biopsy scan examples/vulnerable/ --format sarif --output biopsy.sarif --fail-on none
-          python -c 'import json; d=json.load(open("biopsy.sarif")); assert d["version"]=="2.1.0" and len(d["runs"][0]["results"])>0'
+          set -euo pipefail
+          failed=0
+          for spec in "3.10:${PY_310}" "3.11:${PY_311}" "3.12:${PY_312}" "3.13:${PY_313}"; do
+            ver="${spec%%:*}"
+            py="${spec#*:}"
+            echo "::group::Python ${ver}"
+            set +e
+            (
+              set -euo pipefail
+              if [ -z "$py" ] || [ ! -x "$py" ]; then
+                echo "Missing Python executable for ${ver}: '${py}'" >&2
+                exit 1
+              fi
+              venv_dir="$(mktemp -d)"
+              trap 'rm -rf "$venv_dir"' EXIT
+              "$py" -m venv "$venv_dir"
+              export PATH="${venv_dir}/bin:${PATH}"
+              python --version
+              pip install .
+              python -m unittest discover -s tests -v
+              biopsy --version
+              biopsy scan examples/clean/ --no-color
+              if biopsy scan examples/vulnerable/ --no-color; then
+                echo "Expected non-zero exit code on vulnerable fixtures" >&2
+                exit 1
+              fi
+              sarif_path="${venv_dir}/biopsy.sarif"
+              biopsy scan examples/vulnerable/ --format sarif --output "$sarif_path" --fail-on none
+              python -c 'import json, sys; d=json.load(open(sys.argv[1])); assert d["version"]=="2.1.0" and len(d["runs"][0]["results"])>0' "$sarif_path"
+            )
+            rc=$?
+            set -e
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::Python ${ver} checks failed (exit ${rc})"
+              failed=1
+            fi
+          done
+          exit "$failed"

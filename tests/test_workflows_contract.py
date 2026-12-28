@@ -213,18 +213,29 @@ class TestWorkflowsContract(unittest.TestCase):
             with self.subTest(disallowed_trigger=trigger):
                 self.assertNotRegex(on_block, re.compile(rf"^  {re.escape(trigger)}:", re.MULTILINE))
 
-        py_versions = _extract_matrix_python(content)
-        self.assertEqual(_extract_matrix_os(content), ["macos-latest"])
-        self.assertEqual(tuple(py_versions), EXPECTED_PYTHON_VERSIONS)
-        self.assertRegex(content, re.compile(r"^\s*runs-on:\s*\$\{\{\s*matrix\.os\s*\}\}$", re.MULTILINE))
-        self.assertRegex(content, re.compile(r"^\s*fail-fast:\s*false$", re.MULTILINE))
+        self.assertEqual(_extract_job_ids(content), ["test"])
+        self.assertRegex(content, re.compile(r"^\s*runs-on:\s*macos-latest$", re.MULTILINE))
+        self.assertNotRegex(content, re.compile(r"^\s*strategy:", re.MULTILINE))
+        self.assertNotRegex(content, re.compile(r"^\s*matrix:", re.MULTILINE))
         self.assertNotRegex(content, re.compile(r"^\s*continue-on-error:\s*true$", re.MULTILINE))
 
-        max_parallel_match = re.search(r"^\s*max-parallel:\s*(\d+)$", content, flags=re.MULTILINE)
-        self.assertIsNotNone(max_parallel_match, "Expected strategy.max-parallel in ci-macos.yml")
-        max_parallel = int(max_parallel_match.group(1))
-        self.assertGreaterEqual(max_parallel, 1)
-        self.assertLess(max_parallel, len(py_versions))
+        for ver in EXPECTED_PYTHON_VERSIONS:
+            compact = ver.replace(".", "")
+            with self.subTest(python_version=ver):
+                self.assertRegex(
+                    content,
+                    re.compile(
+                        rf"id:\s*py{compact}\n\s*uses:\s*actions/setup-python@v5\n\s*with:\n\s*python-version:\s*\"{re.escape(ver)}\"",
+                    ),
+                )
+                self.assertIn(f"PY_{compact}: ${{{{ steps.py{compact}.outputs.python-path }}}}", content)
+                self.assertIn(f'"{ver}:${{PY_{compact}}}"', content)
+
+        self.assertIn('"$py" -m venv "$venv_dir"', content)
+        self.assertIn("set +e", content)
+        self.assertIn("rc=$?", content)
+        self.assertIn('exit "$failed"', content)
+        self.assertNotIn("if ! (", content)
 
         timeout_match = re.search(r"^\s*timeout-minutes:\s*(\d+)$", content, flags=re.MULTILINE)
         self.assertIsNotNone(timeout_match, "Expected job timeout-minutes in ci-macos.yml")
@@ -240,7 +251,9 @@ class TestWorkflowsContract(unittest.TestCase):
         ci_content = CI_WORKFLOW.read_text(encoding="utf-8")
         macos_content = MACOS_WORKFLOW.read_text(encoding="utf-8")
 
-        self.assertEqual(_extract_steps_block(macos_content), _extract_steps_block(ci_content))
+        ci_checkout = _extract_steps_block(ci_content).split("\n\n      - name:", 1)[0]
+        macos_checkout = _extract_steps_block(macos_content).split("\n\n      - name:", 1)[0]
+        self.assertEqual(macos_checkout, ci_checkout)
         self.assertIn("pip install .", macos_content)
         self.assertIn("python -m unittest discover -s tests -v", macos_content)
         self.assertIn("biopsy --version", macos_content)
