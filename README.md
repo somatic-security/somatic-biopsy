@@ -72,17 +72,68 @@ See [validation/GAP-ANALYSIS.md](validation/GAP-ANALYSIS.md) for the full OWASP 
 
 ## 30-Second Quickstart
 
-Requires Python 3.10+ and zero external runtime dependencies.
+**Prerequisites:** Python 3.10+ (with `venv`), zero external runtime dependencies, and **[`pipx`](https://pipx.pypa.io/) (recommended)** so you avoid [PEP 668](https://peps.python.org/pep-0668/) (`externally-managed-environment`) errors from regular `pip install`.
 
-### Install with `pipx` or `pip` (Recommended)
+### Install by Platform
 
-`pipx` installs `biopsy` and `somatic-biopsy` in an isolated environment and handles [PEP 668](https://peps.python.org/pep-0668/) (`externally-managed-environment`) Linux systems automatically:
+#### Linux
+
+Install `pipx` with your distribution package manager, then install `somatic-biopsy`:
 
 ```bash
-# Recommended: isolated CLI install via pipx
-pipx install somatic-biopsy
+# Debian / Ubuntu
+sudo apt install pipx
 
-# Or install into an active virtual environment with pip
+# Fedora
+sudo dnf install pipx
+
+# Arch Linux
+sudo pacman -S python-pipx
+
+# Ensure ~/.local/bin is on your PATH, then install
+pipx ensurepath
+pipx install somatic-biopsy
+```
+
+#### macOS
+
+Install `pipx` with Homebrew, then install `somatic-biopsy`:
+
+```bash
+brew install pipx
+pipx ensurepath
+pipx install somatic-biopsy
+```
+
+#### Windows
+
+Install `pipx` with `py` or Scoop, then install `somatic-biopsy`:
+
+```powershell
+# Using Python Launcher (PowerShell)
+py -m pip install --user pipx
+py -m pipx ensurepath
+
+# Or using Scoop
+scoop install pipx
+pipx ensurepath
+
+# Install somatic-biopsy
+pipx install somatic-biopsy
+```
+
+If you prefer a dedicated virtual environment in PowerShell instead of `pipx`:
+
+```powershell
+py -m venv .venv
+.venv\Scripts\pip install somatic-biopsy
+.venv\Scripts\biopsy scan examples\clean\ --no-color
+```
+
+### Active Virtual Environment or Pinned Git Tag
+
+```bash
+# Install into an active virtual environment with pip
 pip install somatic-biopsy
 
 # Or install directly from a pinned GitHub release tag
@@ -91,17 +142,31 @@ pipx install "git+https://github.com/somatic-security/somatic-biopsy.git@v0.2.0"
 
 After installing, you can invoke `biopsy`, `somatic-biopsy`, or `python3 -m somatic_biopsy`.
 
-### Install from a Local Checkout (PEP 668-Safe)
+### Helper Scripts
 
-If you want to inspect the source or run against the built-in fixtures, use [`scripts/install.sh`](scripts/install.sh) (requires Python 3.10+ with `venv`). It creates or reuses a local `.venv`, installs the package in editable mode inside `.venv`, links `biopsy` and `somatic-biopsy` into `~/.local/bin`, warns if `~/.local/bin` is not on your `PATH`, and verifies the built-in fixtures:
+#### Install from PyPI (`scripts/install_pip.sh`)
+
+[`scripts/install_pip.sh`](scripts/install_pip.sh) detects your platform (Linux, macOS, or Windows via Git Bash / MSYS2 / Cygwin), installs `somatic-biopsy` with `pipx` when available, or falls back to an isolated virtual environment with `pip` (PEP 668-safe). Pass `--install-pipx` to have it attempt a platform-appropriate `pipx` installation first, or `--venv` to force the virtual environment path:
 
 ```bash
 git clone https://github.com/somatic-security/somatic-biopsy
 cd somatic-biopsy
-./scripts/install.sh
+./scripts/install_pip.sh
 ```
 
-Prefer cloning and running the local script rather than piping remote scripts directly into a shell (`curl | sh`): you get an inspectable file tied to the exact checkout, and `scripts/install.sh` refuses to run outside a repository root.
+#### Install from a Local Checkout (`scripts/install_source.sh`)
+
+If you want to inspect the source, develop locally, or run against the built-in fixtures, use [`scripts/install_source.sh`](scripts/install_source.sh):
+
+```bash
+git clone https://github.com/somatic-security/somatic-biopsy
+cd somatic-biopsy
+./scripts/install_source.sh
+```
+
+[`scripts/install_source.sh`](scripts/install_source.sh) verifies Python 3.10+ and `venv` support, creates or reuses `.venv`, installs the package in editable mode inside `.venv`, links `biopsy` and `somatic-biopsy` into `~/.local/bin`, warns if `~/.local/bin` is not on your `PATH`, and verifies the built-in fixtures.
+
+Prefer cloning and running the local script rather than piping remote scripts directly into a shell (`curl | sh`): you get an inspectable file tied to the exact checkout, and `scripts/install_source.sh` refuses to run outside a repository root.
 
 Verify your installation manually (expected exit codes shown):
 
