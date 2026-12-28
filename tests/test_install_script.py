@@ -131,7 +131,7 @@ if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
     exit 1
   fi
   venv_dir="$3"
-  mkdir -p "$venv_dir/bin"
+  mkdir -p "$venv_dir/bin" || exit 1
   cat > "$venv_dir/bin/python" <<'PY'
 #!/bin/sh
 exit 0
@@ -204,6 +204,13 @@ class TestInstallScriptContract(unittest.TestCase):
         self.assertNotIn("--break-system-packages", section)
         self.assertNotRegex(section, re.compile(r"(?<!\.venv/bin/)pip install -e \."))
 
+        code_blocks = "\n".join(re.findall(r"```[a-zA-Z]*\n(.*?)```", section, flags=re.DOTALL))
+        self.assertNotRegex(code_blocks, re.compile(r"curl\b.*\|\s*(?:ba)?sh", re.IGNORECASE))
+        self.assertIn("./scripts/install.sh", code_blocks)
+        self.assertIn("python3 -m venv .venv", code_blocks)
+        self.assertIn(".venv/bin/pip install -e .", code_blocks)
+        self.assertIn("PYTHONPATH=src python3 -m somatic_biopsy.cli scan examples/clean/ --no-color", code_blocks)
+
     def test_git_tracks_executable_bit_on_install_script(self) -> None:
         git_bin = shutil.which("git")
         if git_bin is None or not (REPO_ROOT / ".git").exists():
@@ -254,7 +261,7 @@ class TestInstallScriptContract(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX shell syntax checks run on Unix")
     def test_shell_syntax_valid(self) -> None:
-        for shell in ("sh", "bash"):
+        for shell in ("sh", "dash", "bash"):
             shell_path = shutil.which(shell)
             if shell_path is None:
                 continue
@@ -377,7 +384,7 @@ esac
                 """#!/bin/sh
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
   venv_dir="$3"
-  mkdir -p "$venv_dir/bin"
+  mkdir -p "$venv_dir/bin" || exit 1
   cat > "$venv_dir/bin/python" <<'PY'
 #!/bin/sh
 exit 0
@@ -784,3 +791,232 @@ exit 0
                         self.assertIn("not on your PATH", proc.stderr)
                     else:
                         self.assertNotIn("not on your PATH", proc.stderr)
+
+    def test_shadow_biopsy_on_path_is_not_used_during_verification(self) -> None:
+        base_path = os.environ.get("PATH", "/usr/bin:/bin")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / "home"
+            repo = _make_fake_repo(tmp_path)
+            shadow_dir = tmp_path / "shadow_bin"
+            shadow_dir.mkdir()
+            sentinel = tmp_path / "shadow_invoked"
+            _write_executable(
+                shadow_dir / "biopsy",
+                f"""#!/bin/sh
+printf 'hit\\n' > "{sentinel}"
+exit 99
+""",
+            )
+            proc = subprocess.run(
+                [str(repo / "scripts" / "install.sh")],
+                cwd=repo,
+                env=_make_env(home, f"{shadow_dir}:{base_path}"),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertFalse(sentinel.exists(), "install.sh must invoke $BIN_DIR/biopsy, not PATH shadow")
+            self.assertIn("Verification passed", proc.stdout)
+
+    def test_command_substitution_single_quotes_and_home_glob_chars(self) -> None:
+        base_path = os.environ.get("PATH", "/usr/bin:/bin")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            injected_sentinel = tmp_path / "pwned"
+            repo_parent = tmp_path / "repo'$(touch pwned)"
+            repo_parent.mkdir()
+            repo = _make_fake_repo(repo_parent, create_venv=False)
+            fake_py = tmp_path / "fake_py"
+            _make_fake_python_script(fake_py)
+
+            glob_home = tmp_path / "home*user"
+            decoy_home = tmp_path / "homeXuser"
+            glob_home.mkdir()
+            decoy_local_bin = decoy_home / ".local" / "bin"
+            decoy_local_bin.mkdir(parents=True)
+
+            # HOME with '*' must NOT glob-match 'homeXuser/.local/bin' on PATH
+            proc_warn = subprocess.run(
+                [str(repo / "scripts" / "install.sh")],
+                cwd=tmp_path,
+                env=_make_env(glob_home, f"{decoy_local_bin}:{base_path}", python_bin=str(fake_py)),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_warn.returncode, 0, proc_warn.stderr)
+            self.assertFalse(injected_sentinel.exists(), "Repo path must not trigger command substitution")
+            self.assertIn("not on your PATH", proc_warn.stderr)
+
+            # Literal match for 'home*user/.local/bin' suppresses the warning
+            actual_local_bin = glob_home / ".local" / "bin"
+            proc_ok = subprocess.run(
+                [str(repo / "scripts" / "install.sh")],
+                cwd=tmp_path,
+                env=_make_env(glob_home, f"{actual_local_bin}:{base_path}", python_bin=str(fake_py)),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_ok.returncode, 0, proc_ok.stderr)
+            self.assertFalse(injected_sentinel.exists(), "Repo path must not trigger command substitution")
+            self.assertNotIn("not on your PATH", proc_ok.stderr)
+            self.assertEqual(
+                (actual_local_bin / "biopsy").resolve(),
+                (repo / ".venv" / "bin" / "biopsy").resolve(),
+            )
+
+    def test_symlink_to_dir_and_file_collisions(self) -> None:
+        base_path = os.environ.get("PATH", "/usr/bin:/bin")
+
+        # Existing biopsy symlink pointing to a directory is replaced without deleting target contents
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / "home"
+            repo = _make_fake_repo(tmp_path)
+            target_dir = tmp_path / "keep_dir"
+            target_dir.mkdir()
+            keep_file = target_dir / "keep.txt"
+            keep_file.write_text("preserve me\n", encoding="utf-8")
+            local_bin = home / ".local" / "bin"
+            local_bin.mkdir(parents=True)
+            (local_bin / "biopsy").symlink_to(target_dir)
+
+            proc = subprocess.run(
+                [str(repo / "scripts" / "install.sh")],
+                cwd=repo,
+                env=_make_env(home, base_path),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual((local_bin / "biopsy").resolve(), (repo / ".venv" / "bin" / "biopsy").resolve())
+            self.assertTrue(keep_file.is_file())
+            self.assertEqual(keep_file.read_text(encoding="utf-8"), "preserve me\n")
+
+        # ~/.local/bin occupied by a regular file fails cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / "home"
+            repo = _make_fake_repo(tmp_path)
+            local_dir = home / ".local"
+            local_dir.mkdir(parents=True)
+            (local_dir / "bin").write_text("not a dir\n", encoding="utf-8")
+            proc = subprocess.run(
+                [str(repo / "scripts" / "install.sh")],
+                cwd=repo,
+                env=_make_env(home, base_path),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+
+        # .venv occupied by a regular file fails cleanly and links nothing
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / "home"
+            repo = _make_fake_repo(tmp_path, create_venv=False)
+            (repo / ".venv").write_text("not a venv\n", encoding="utf-8")
+            fake_py = tmp_path / "fake_py"
+            _make_fake_python_script(fake_py)
+            proc = subprocess.run(
+                [str(repo / "scripts" / "install.sh")],
+                cwd=repo,
+                env=_make_env(home, base_path, python_bin=str(fake_py)),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("Failed to create virtual environment", proc.stderr)
+            self.assertFalse((home / ".local" / "bin" / "biopsy").exists())
+
+        # PYTHON set to a directory path fails cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / "home"
+            repo = _make_fake_repo(tmp_path)
+            proc = subprocess.run(
+                [str(repo / "scripts" / "install.sh")],
+                cwd=repo,
+                env=_make_env(home, base_path, python_bin=str(tmp_path)),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+
+    def test_relative_invocation_and_multiple_args(self) -> None:
+        base_path = os.environ.get("PATH", "/usr/bin:/bin")
+        sh_bin = shutil.which("sh")
+        self.assertIsNotNone(sh_bin)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / "home"
+            repo = _make_fake_repo(tmp_path)
+            sibling = tmp_path / "sibling"
+            sibling.mkdir()
+
+            proc_multi = subprocess.run(
+                [str(repo / "scripts" / "install.sh"), "--foo", "bar"],
+                cwd=repo,
+                env=_make_env(home, base_path),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_multi.returncode, 2)
+            self.assertIn("Unexpected argument", proc_multi.stderr)
+
+            proc_sh = subprocess.run(
+                [sh_bin, "scripts/install.sh"],
+                cwd=repo,
+                env=_make_env(home, base_path),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_sh.returncode, 0, proc_sh.stderr)
+            self.assertIn("Verification passed", proc_sh.stdout)
+
+            proc_rel = subprocess.run(
+                ["../repo/scripts/install.sh"],
+                cwd=sibling,
+                env=_make_env(home, base_path),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_rel.returncode, 0, proc_rel.stderr)
+            self.assertIn("Verification passed", proc_rel.stdout)
+
+    def test_clean_and_vulnerable_cli_thresholds_and_json(self) -> None:
+        clean_dir = REPO_ROOT / "examples" / "clean"
+        vuln_dir = REPO_ROOT / "examples" / "vulnerable"
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli_main(["scan", str(clean_dir), "--fail-on", "low", "--format", "json"])
+        self.assertEqual(rc, 0)
+        clean_payload = json.loads(buf.getvalue())
+        self.assertEqual(clean_payload["finding_count"], 0)
+        self.assertEqual(clean_payload["findings"], [])
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli_main(["scan", str(vuln_dir), "--fail-on", "none", "--format", "sarif"])
+        self.assertEqual(rc, 0)
+        vuln_sarif = json.loads(buf.getvalue())
+        self.assertEqual(vuln_sarif["version"], "2.1.0")
+        self.assertGreater(len(vuln_sarif["runs"][0]["results"]), 0)
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli_main(["scan", str(clean_dir), "--no-color"])
+        self.assertEqual(rc, 0)
+        self.assertIn("PASS: 0 security findings detected.", buf.getvalue())
