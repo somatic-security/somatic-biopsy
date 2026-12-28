@@ -1,0 +1,124 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & Verify Package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository (SHA-256 compatible)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -b main --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_REF}"
+          git checkout FETCH_HEAD
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify package version matches tag
+        shell: bash
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          proj_ver = pyproject["project"]["version"]
+          init_text = Path("src/somatic_biopsy/__init__.py").read_text(encoding="utf-8")
+          match = re.search(r'^__version__\s*=\s*"([^"]+)"', init_text, re.MULTILINE)
+          if not match:
+              sys.exit("Could not find __version__ in src/somatic_biopsy/__init__.py")
+          init_ver = match.group(1)
+          if proj_ver != init_ver:
+              sys.exit(f"Version mismatch: pyproject.toml={proj_ver} != __init__.py={init_ver}")
+
+          if os.environ.get("REF_TYPE") == "tag":
+              tag = os.environ["REF_NAME"]
+              expected_tag = f"v{proj_ver}"
+              if tag != expected_tag:
+                  sys.exit(f"Tag mismatch: tag={tag} != expected={expected_tag}")
+          print(f"Verified version: {proj_ver}")
+          PY
+
+      - name: Install build and validation tools
+        run: pip install build twine
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Validate distribution metadata
+        run: twine check --strict dist/*
+
+      - name: Smoke-test built wheel in isolated venv
+        shell: bash
+        run: |
+          set -euo pipefail
+          venv_dir="$(mktemp -d)"
+          trap 'rm -rf "$venv_dir"' EXIT
+          python -m venv "$venv_dir"
+          "$venv_dir/bin/pip" install --no-deps dist/*.whl
+          "$venv_dir/bin/biopsy" --version
+          "$venv_dir/bin/somatic-biopsy" --version
+          "$venv_dir/bin/python" -m somatic_biopsy --version
+          "$venv_dir/bin/biopsy" scan examples/clean/ --no-color
+          if "$venv_dir/bin/biopsy" scan examples/vulnerable/ --no-color; then
+            echo "Expected non-zero exit code on vulnerable fixtures" >&2
+            exit 1
+          fi
+          sarif_path="${venv_dir}/biopsy.sarif"
+          "$venv_dir/bin/biopsy" scan examples/vulnerable/ --format sarif --output "$sarif_path" --fail-on none
+          "$venv_dir/bin/python" -c 'import json, sys; d=json.load(open(sys.argv[1])); assert d["version"]=="2.1.0" and len(d["runs"][0]["results"])>0' "$sarif_path"
+
+      - name: Upload distribution artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish-pypi:
+    name: Publish to PyPI
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/somatic-biopsy
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download distribution artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

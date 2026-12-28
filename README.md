@@ -32,6 +32,7 @@
   <a href="https://genai.owasp.org/llm-top-10/">OWASP LLM Top 10</a> &middot;
   <a href="validation/GAP-ANALYSIS.md">AST Gap Analysis</a> &middot;
   <a href="https://github.com/somatic-security/somatic-biopsy/issues">Issues</a> &middot;
+  <a href="CHANGELOG.md">Changelog</a> &middot;
   <a href="CONTRIBUTING.md">Contributing</a> &middot;
   <a href="LICENSE">Apache-2.0 License</a>
 </p>
@@ -71,7 +72,28 @@ See [validation/GAP-ANALYSIS.md](validation/GAP-ANALYSIS.md) for the full OWASP 
 
 ## 30-Second Quickstart
 
-Requires Python 3.10+ (with `venv`) and zero external runtime dependencies. Modern Linux distributions enforce [PEP 668](https://peps.python.org/pep-0668/) (`externally-managed-environment`), so the setup script creates a local `.venv` and links `biopsy` and `somatic-biopsy` into `~/.local/bin`:
+Requires Python 3.10+ and zero external runtime dependencies.
+
+### Install with `pipx` or `pip` (Recommended)
+
+`pipx` installs `biopsy` and `somatic-biopsy` in an isolated environment and handles [PEP 668](https://peps.python.org/pep-0668/) (`externally-managed-environment`) Linux systems automatically:
+
+```bash
+# Recommended: isolated CLI install via pipx
+pipx install somatic-biopsy
+
+# Or install into an active virtual environment with pip
+pip install somatic-biopsy
+
+# Or install directly from a pinned GitHub release tag
+pipx install "git+https://github.com/somatic-security/somatic-biopsy.git@v0.2.0"
+```
+
+After installing, you can invoke `biopsy`, `somatic-biopsy`, or `python3 -m somatic_biopsy`.
+
+### Install from a Local Checkout (PEP 668-Safe)
+
+If you want to inspect the source or run against the built-in fixtures, use [`scripts/install.sh`](scripts/install.sh) (requires Python 3.10+ with `venv`). It creates or reuses a local `.venv`, installs the package in editable mode inside `.venv`, links `biopsy` and `somatic-biopsy` into `~/.local/bin`, warns if `~/.local/bin` is not on your `PATH`, and verifies the built-in fixtures:
 
 ```bash
 git clone https://github.com/somatic-security/somatic-biopsy
@@ -79,13 +101,14 @@ cd somatic-biopsy
 ./scripts/install.sh
 ```
 
-[`scripts/install.sh`](scripts/install.sh) verifies Python 3.10+ and `venv` support, creates or reuses `.venv`, installs the package in editable mode inside `.venv`, links `biopsy` and `somatic-biopsy` into `~/.local/bin`, warns if `~/.local/bin` is not on your `PATH`, and verifies the built-in fixtures.
-
 Prefer cloning and running the local script rather than piping remote scripts directly into a shell (`curl | sh`): you get an inspectable file tied to the exact checkout, and `scripts/install.sh` refuses to run outside a repository root.
 
 Verify your installation manually (expected exit codes shown):
 
 ```bash
+# Print installed version
+biopsy --version
+
 # Clean configs pass (exit 0)
 biopsy scan examples/clean/ --no-color
 
@@ -156,7 +179,15 @@ Use `biopsy --version` to print the installed version.
 
 ### GitHub Action
 
-[`action.yml`](action.yml) provides a composite GitHub Action with inputs `target` (default `.`), `fail-on` (default `high`), and `sarif-file` (default `biopsy-results.sarif`).
+[`action.yml`](action.yml) provides a composite GitHub Action with inputs `target` (default `.`), `fail-on` (default `high`), and `sarif-file` (default `biopsy-results.sarif`). Pin it by release tag in your workflow:
+
+```yaml
+- uses: somatic-security/somatic-biopsy@v0.2.0
+  with:
+    target: "."
+    fail-on: "high"
+    sarif-file: "biopsy-results.sarif"
+```
 
 ## Why Somatic Biopsy?
 
@@ -172,7 +203,7 @@ All tests use Python's standard-library `unittest` — no extra test dependencie
 
 ### Unit Test Suite
 
-Runs 184 tests across 23 test modules covering every scanner, custom rules, pinning/drift verification, inventory generation, SARIF/JSON/terminal reporters, CLI behavior, robustness guards, and adversarial edge cases:
+Runs 219 tests across 26 test modules covering every scanner, custom rules, pinning/drift verification, inventory generation, packaging/release metadata, SARIF/JSON/terminal reporters, CLI behavior, robustness guards, and adversarial edge cases:
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
