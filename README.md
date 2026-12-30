@@ -42,7 +42,7 @@
 Before an AI agent runs on your laptop, CI runner, or across Physical AI or agent fleets, run a `biopsy` on its untrusted artifacts. Pure Python 3.10+ stdlib only — zero external runtime dependencies.
 
 <p align="center">
-  <img src="assets/biopsy-hf-demo.gif" alt="Live Somatic Biopsy scan of a Hugging Face GGUF model" width="840" />
+  <img src="assets/biopsy-demo.gif" alt="Sequential Somatic Biopsy scans of MCP configs, Ollama Modelfiles, agent skills, Hugging Face configs, Pickle weights, and a clean baseline" width="840" />
 </p>
 
 ## What It Catches
