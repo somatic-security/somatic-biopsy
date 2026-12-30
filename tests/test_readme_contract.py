@@ -36,7 +36,7 @@ def _get_subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.Argum
 class TestReadmeContract(unittest.TestCase):
     def test_readme_relative_links_exist(self) -> None:
         readme = README_PATH.read_text(encoding="utf-8")
-        links = re.findall(r'(?:href="|]\()([^)#"]+)', readme)
+        links = re.findall(r'(?:href="|src="|]\()([^)#"]+)', readme)
         missing = [
             link
             for link in links
@@ -44,6 +44,20 @@ class TestReadmeContract(unittest.TestCase):
             and not (REPO_ROOT / link).exists()
         ]
         self.assertEqual(missing, [], f"Broken relative links in README.md: {missing}")
+
+    def test_readme_demo_gif_asset_is_valid(self) -> None:
+        readme = README_PATH.read_text(encoding="utf-8")
+        demo_gif = REPO_ROOT / "assets" / "biopsy-demo.gif"
+        old_gif = REPO_ROOT / "assets" / "biopsy-hf-demo.gif"
+
+        self.assertIn("assets/biopsy-demo.gif", readme)
+        self.assertNotIn("biopsy-hf-demo.gif", readme)
+        self.assertFalse(old_gif.exists(), "Superseded demo GIF should be removed")
+        self.assertTrue(demo_gif.is_file(), "Expected assets/biopsy-demo.gif to exist")
+
+        data = demo_gif.read_bytes()
+        self.assertIn(data[:6], (b"GIF87a", b"GIF89a"))
+        self.assertGreater(len(data), 0)
 
     def test_readme_rule_families_match_source(self) -> None:
         src_ids: set[str] = set()
