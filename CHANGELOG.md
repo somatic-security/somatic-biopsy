@@ -5,6 +5,20 @@ All notable changes to **somatic-biopsy** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - Unreleased
+
+### Added
+- Pure-stdlib static Pickle argument extraction VM (`src/somatic_biopsy/scanners/pickle_vm.py`) supporting Pickle protocols 0–5 without executing bytecode, including `set`/`persid`/`buffer` opcodes and bounded DAG traversal.
+- Malformed or truncated Pickle stream reporting (`SB-WGT-002`, High) with preserved uninvoked global references (`SB-WGT-001`) to detect scanner-evasion payloads.
+- Unit and adversarial edge-case test suites (`tests/test_pickle_vm.py`, `tests/test_pickle_vm_adversarial.py`).
+
+### Changed
+- Bumped package version from `0.2.0` to `0.2.1` in `pyproject.toml` and `src/somatic_biopsy/__init__.py`.
+- Updated `README.md` pinned release tag examples to `v0.2.1` and `validation/GAP-ANALYSIS.md` baseline version to `v0.2.1`.
+
+### Fixed
+- Hardened terminal reporter output escaping against ASCII/C1 control characters and Unicode format/BiDi (`Cf`) characters (`src/somatic_biopsy/reporters.py`).
+
 ## [0.2.0] - Unreleased
 
 ### Added

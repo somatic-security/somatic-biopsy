@@ -137,7 +137,7 @@ py -m venv .venv
 pip install somatic-biopsy
 
 # Or install directly from a pinned GitHub release tag
-pipx install "git+https://github.com/somatic-security/somatic-biopsy.git@v0.2.0"
+pipx install "git+https://github.com/somatic-security/somatic-biopsy.git@v0.2.1"
 ```
 
 After installing, you can invoke `biopsy`, `somatic-biopsy`, or `python3 -m somatic_biopsy`.
@@ -247,7 +247,7 @@ Use `biopsy --version` to print the installed version.
 [`action.yml`](action.yml) provides a composite GitHub Action with inputs `target` (default `.`), `fail-on` (default `high`), and `sarif-file` (default `biopsy-results.sarif`). Pin it by release tag in your workflow:
 
 ```yaml
-- uses: somatic-security/somatic-biopsy@v0.2.0
+- uses: somatic-security/somatic-biopsy@v0.2.1
   with:
     target: "."
     fail-on: "high"

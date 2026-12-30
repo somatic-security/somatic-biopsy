@@ -269,7 +269,12 @@ class TestReleaseMetadataAndHygieneAdversarial(unittest.TestCase):
         headings = re.findall(r"^## \[([^\]]+)\]", changelog, flags=re.MULTILINE)
         self.assertGreaterEqual(len(headings), 2)
         self.assertEqual(headings[0], __version__)
-        self.assertEqual(headings[1], "0.1.0")
+        self.assertEqual(headings[-1], "0.1.0")
+        for heading in headings:
+            self.assertRegex(heading, SEMVER_RE)
+        parsed = [tuple(int(part) for part in heading.split(".")[:3]) for heading in headings]
+        for current, previous in zip(parsed, parsed[1:]):
+            self.assertGreater(current, previous)
         self.assertRegex(__version__, SEMVER_RE)
 
     def test_readme_version_tag_pins_match_package_version(self) -> None:

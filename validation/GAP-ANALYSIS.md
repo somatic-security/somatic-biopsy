@@ -1,6 +1,6 @@
 # Somatic Biopsy — OWASP Agentic Skills Top 10 Gap Analysis & Validation Suite
 
-Date: 2026-12-28 · Baseline: Somatic Biopsy v0.2.0
+Date: 2026-12-28 · Baseline: Somatic Biopsy v0.2.1
 Frameworks: OWASP Agentic Skills Top 10 v1.0 (AST01–AST10); Trail of Bits,
 "The sorry state of skill distribution" (2026-06-03) bypass techniques.
 
