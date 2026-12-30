@@ -91,9 +91,13 @@ def _parse_gif_structure(data: bytes) -> dict[str, object]:
                 if len(subblocks) != 1 or len(subblocks[0]) != 4:
                     raise ValueError("Malformed Graphic Control Extension block")
                 pending_delay_cs = struct.unpack("<H", subblocks[0][1:3])[0]
-            elif label == 0xFF and len(subblocks) >= 2 and subblocks[0] == b"NETSCAPE2.0":
-                if len(subblocks[1]) >= 3:
-                    loop_count = struct.unpack("<H", subblocks[1][1:3])[0]
+            elif (
+                label == 0xFF
+                and len(subblocks) >= 2
+                and subblocks[0] == b"NETSCAPE2.0"
+                and len(subblocks[1]) >= 3
+            ):
+                loop_count = struct.unpack("<H", subblocks[1][1:3])[0]
         elif introducer == 0x2C:
             if pos + 9 > len(data):
                 raise ValueError("Truncated image descriptor")
