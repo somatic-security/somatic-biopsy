@@ -92,21 +92,25 @@ def format_sarif(findings: list[Finding]) -> str:
                 "properties": {"owasp": f.owasp, "category": f.category},
             }
         region = {"startLine": f.line} if f.line else {"startLine": 1}
-        results.append(
-            {
-                "ruleId": f.rule_id,
-                "level": _sarif_level(f.severity),
-                "message": {"text": f"{f.message} Remediation: {f.remediation}"},
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": {"uri": f.file_path},
-                            "region": region,
-                        }
+        message_text = f.message
+        if f.evidence and f.evidence not in message_text:
+            message_text = f"{message_text} Evidence: {f.evidence}"
+        result_entry: dict[str, Any] = {
+            "ruleId": f.rule_id,
+            "level": _sarif_level(f.severity),
+            "message": {"text": f"{message_text} Remediation: {f.remediation}"},
+            "locations": [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": f.file_path},
+                        "region": region,
                     }
-                ],
-            }
-        )
+                }
+            ],
+        }
+        if f.evidence:
+            result_entry["properties"] = {"evidence": f.evidence}
+        results.append(result_entry)
 
     sarif = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
