@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "somatic-biopsy"
-version = "0.2.0"
+version = "0.2.1"
 description = "Pre-execution static security scanner for local AI models (GGUF/Pickle), Ollama Modelfiles, MCP configs, and agent instruction files."
 readme = "README.md"
 license = {text = "Apache-2.0"}
