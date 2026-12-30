@@ -3,15 +3,17 @@ from __future__ import annotations
 import collections
 import json
 import pickle
-import posix
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import tracemalloc
+import types
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from somatic_biopsy import __version__
 from somatic_biopsy.cli import main as cli_main
@@ -37,6 +39,21 @@ class _InertReduce:
 
     def __reduce__(self) -> tuple[object, tuple[object, ...]]:
         return (self._func, self._args)
+
+
+def _dump_posix_system(arg: str, protocol: int = 4) -> bytes:
+    """Serialize a posix.system(arg) call without importing posix (cross-platform)."""
+
+    def _system(_cmd: str) -> None:
+        return None
+
+    _system.__module__ = "posix"
+    _system.__name__ = "system"
+    _system.__qualname__ = "system"
+    fake_posix = types.ModuleType("posix")
+    fake_posix.system = _system  # type: ignore[attr-defined]
+    with mock.patch.dict(sys.modules, {"posix": fake_posix}):
+        return pickle.dumps(_InertReduce(_system, (arg,)), protocol=protocol)
 
 
 def _short_binunicode(text: str) -> bytes:
@@ -66,10 +83,9 @@ class TestPickleVM(unittest.TestCase):
         self.assertEqual(__version__, "0.2.1")
 
     def test_direct_call_protocols_0_through_5(self) -> None:
-        payload_obj = _InertReduce(posix.system, ("echo PWNED",))
         for proto in (0, 2, 3, 4, 5):
             with self.subTest(protocol=proto), tempfile.TemporaryDirectory() as tmp:
-                data = pickle.dumps(payload_obj, protocol=proto)
+                data = _dump_posix_system("echo PWNED", protocol=proto)
                 result = analyze_pickle_stream(data)
                 self.assertFalse(result.truncated)
                 self.assertIsNone(result.parse_error)
@@ -186,7 +202,7 @@ class TestPickleVM(unittest.TestCase):
 
     def test_ansi_escape_sanitization_across_outputs(self) -> None:
         evil_arg = "\x1b[2J\x1b[Hfake clean output"
-        data = pickle.dumps(_InertReduce(posix.system, (evil_arg,)), protocol=4)
+        data = _dump_posix_system(evil_arg, protocol=4)
         result = analyze_pickle_stream(data)
         self.assertEqual(len(result.invocations), 1)
         ev = result.invocations[0].evidence
@@ -247,7 +263,7 @@ class TestPickleVM(unittest.TestCase):
             self.assertEqual(exit_code, 0)
 
     def test_zip_checkpoint_prefixes_member_path_and_dedups(self) -> None:
-        call = pickle.dumps(_InertReduce(posix.system, ("echo DUP",)), protocol=4)
+        call = _dump_posix_system("echo DUP", protocol=4)
         # Repeat the exact same call twice in one member to verify deduplication
         dup_stream = (
             b"\x80\x04cposix\nsystem\n"
@@ -452,7 +468,7 @@ class TestPickleVM(unittest.TestCase):
         self.assertEqual(res.invocations[1].evidence, "subprocess.Popen('id')")
 
     def test_uppercase_pkl_member_in_zip_detected(self) -> None:
-        payload = pickle.dumps(_InertReduce(posix.system, ("id",)), protocol=4)
+        payload = _dump_posix_system("id", protocol=4)
         with tempfile.TemporaryDirectory() as tmp:
             pt = Path(tmp) / "upper.pt"
             with zipfile.ZipFile(pt, "w") as zf:
@@ -492,7 +508,7 @@ class TestPickleVM(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pt = Path(tmp) / "esc_member.pt"
             with zipfile.ZipFile(pt, "w") as zf:
-                zf.writestr("model/data\x1b[2J\u202e.pkl", pickle.dumps(_InertReduce(posix.system, ("id",)), protocol=4))
+                zf.writestr("model/data\x1b[2J\u202e.pkl", _dump_posix_system("id", protocol=4))
             findings = scan_weight_file(pt)
             term = format_terminal(findings, 1, use_color=False)
             js = format_json(findings, 1)

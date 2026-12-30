@@ -426,10 +426,15 @@ def _extract_module_name(val: SymVal) -> str | None:
         return val.fqname or None
     if isinstance(val, LiteralVal) and isinstance(val.value, str):
         return val.value or None
-    if isinstance(val, CallExpr) and isinstance(val.target, CallableRef):
-        if val.target.fqname in ("builtins.__import__", "__builtin__.__import__", "importlib.import_module"):
-            if val.args and isinstance(val.args[0], LiteralVal) and isinstance(val.args[0].value, str):
-                return val.args[0].value or None
+    if (
+        isinstance(val, CallExpr)
+        and isinstance(val.target, CallableRef)
+        and val.target.fqname in ("builtins.__import__", "__builtin__.__import__", "importlib.import_module")
+        and val.args
+        and isinstance(val.args[0], LiteralVal)
+        and isinstance(val.args[0].value, str)
+    ):
+        return val.args[0].value or None
     return None
 
 

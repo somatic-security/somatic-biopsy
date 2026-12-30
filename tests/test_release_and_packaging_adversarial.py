@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import base64
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -273,7 +274,7 @@ class TestReleaseMetadataAndHygieneAdversarial(unittest.TestCase):
         for heading in headings:
             self.assertRegex(heading, SEMVER_RE)
         parsed = [tuple(int(part) for part in heading.split(".")[:3]) for heading in headings]
-        for current, previous in zip(parsed, parsed[1:]):
+        for current, previous in itertools.pairwise(parsed):
             self.assertGreater(current, previous)
         self.assertRegex(__version__, SEMVER_RE)
 

@@ -5,20 +5,27 @@ import contextlib
 import io
 import json
 import pickle
-import posix
 import re
 import struct
+import sys
 import tempfile
 import time
 import tracemalloc
+import types
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from somatic_biopsy import __version__
 from somatic_biopsy.cli import main as cli_main
 from somatic_biopsy.models import Severity
-from somatic_biopsy.reporters import _sanitize_terminal_text, format_json, format_sarif, format_terminal
+from somatic_biopsy.reporters import (
+    _sanitize_terminal_text,
+    format_json,
+    format_sarif,
+    format_terminal,
+)
 from somatic_biopsy.scanners.pickle_vm import (
     MAX_CONTAINER_ITEMS,
     MAX_STRING_LEN,
@@ -42,6 +49,21 @@ class _InertReduce:
 
     def __reduce__(self) -> tuple[object, tuple[object, ...]]:
         return (self._func, self._args)
+
+
+def _dump_posix_system(arg: str, protocol: int = 4) -> bytes:
+    """Serialize a posix.system(arg) call without importing posix (cross-platform)."""
+
+    def _system(_cmd: str) -> None:
+        return None
+
+    _system.__module__ = "posix"
+    _system.__name__ = "system"
+    _system.__qualname__ = "system"
+    fake_posix = types.ModuleType("posix")
+    fake_posix.system = _system  # type: ignore[attr-defined]
+    with mock.patch.dict(sys.modules, {"posix": fake_posix}):
+        return pickle.dumps(_InertReduce(_system, (arg,)), protocol=protocol)
 
 
 def _short_binunicode(text: str) -> bytes:
@@ -95,7 +117,7 @@ class TestPickleVMProtocolsAndOpcodes(unittest.TestCase):
             self.assertNotIn(forbidden, called_names)
 
     def test_protocol_1_direct_call(self) -> None:
-        data = pickle.dumps(_InertReduce(posix.system, ("echo P1",)), protocol=1)
+        data = _dump_posix_system("echo P1", protocol=1)
         result = analyze_pickle_stream(data)
         self.assertFalse(result.truncated)
         self.assertEqual(len(result.invocations), 1)
@@ -303,7 +325,7 @@ class TestPickleVMMalformedInputs(unittest.TestCase):
                 self.assertEqual(res.uninvoked_globals, [])
 
     def test_prefix_truncation_fuzz_preserves_dangerous_global_once_read(self) -> None:
-        payload = pickle.dumps(_InertReduce(posix.system, ("echo PWNED",)), protocol=4)
+        payload = _dump_posix_system("echo PWNED", protocol=4)
         # Protocol 4 emits STACK_GLOBAL (\x93) once module & name strings are pushed
         global_end = payload.index(b"\x93") + 1
         for cut in range(len(payload)):
@@ -388,7 +410,7 @@ class TestPickleVMUnicodeAndSanitization(unittest.TestCase):
 
     def test_control_bidi_zwj_and_unicode_tags_sanitized_in_all_formats(self) -> None:
         evil = "cmd\r\n\x00\x1b[31m\u202e\u200d\U000e0001end"
-        data = pickle.dumps(_InertReduce(posix.system, (evil,)), protocol=4)
+        data = _dump_posix_system(evil, protocol=4)
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "unicode_ctrl.pkl"
             p.write_bytes(data)
@@ -473,7 +495,7 @@ class TestPickleWeightsSarifAndCLI(unittest.TestCase):
             d = Path(tmp)
             evil_pt = d / "evil.pt"
             with zipfile.ZipFile(evil_pt, "w") as zf:
-                zf.writestr("model/data.pkl", pickle.dumps(_InertReduce(posix.system, ("echo PWNED",)), protocol=4))
+                zf.writestr("model/data.pkl", _dump_posix_system("echo PWNED", protocol=4))
             trunc_pkl = d / "trunc_before.pkl"
             trunc_pkl.write_bytes(b"\x80\x04cposix\nsystem\n")
             trunc_benign = d / "trunc_benign.pkl"
