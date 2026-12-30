@@ -6,7 +6,7 @@ import zlib
 from pathlib import Path
 
 from somatic_biopsy.models import Finding, Severity
-from somatic_biopsy.scanners.pickle_vm import analyze_pickle_stream
+from somatic_biopsy.scanners.pickle_vm import analyze_pickle_stream, sanitize_text
 
 PICKLE_EXTENSIONS = {".pkl", ".pickle", ".pt", ".pth", ".bin", ".ckpt"}
 MAX_RAW_PICKLE_BYTES = 16 * 1024 * 1024
@@ -110,7 +110,8 @@ def scan_weight_file(path: Path) -> list[Finding]:
                     if info.is_dir():
                         continue
                     name = info.filename
-                    if name.endswith(".pkl") or "pickle" in name.lower():
+                    lower_name = name.lower()
+                    if lower_name.endswith(".pkl") or "pickle" in lower_name:
                         with zf.open(info, "r") as zm:
                             blobs_to_check.append((name, zm.read(MAX_ZIP_PICKLE_BYTES), True))
         except (zipfile.BadZipFile, RuntimeError, OSError, zlib.error):
@@ -119,12 +120,14 @@ def scan_weight_file(path: Path) -> list[Finding]:
         blobs_to_check.append((path.name, raw, False))
 
     for member_name, blob, is_zip_member in blobs_to_check:
-        location = f"{path}!{member_name}" if is_zip_member else str(path)
-        detail_prefix = f"{member_name}: " if is_zip_member else ""
+        safe_member = sanitize_text(member_name)
+        location = f"{sanitize_text(str(path))}!{safe_member}" if is_zip_member else sanitize_text(str(path))
+        detail_prefix = f"{safe_member}: " if is_zip_member else ""
         result = analyze_pickle_stream(blob)
         has_dangerous = bool(result.invocations or result.uninvoked_globals)
 
         for inv in result.invocations:
+            safe_fqname = sanitize_text(inv.fqname)
             findings.append(
                 Finding(
                     rule_id="SB-WGT-001",
@@ -132,7 +135,7 @@ def scan_weight_file(path: Path) -> list[Finding]:
                     severity=Severity.CRITICAL,
                     category="model-artifact",
                     file_path=location,
-                    message=f"{detail_prefix}Pickle payload ({member_name}) invokes dangerous callable: {inv.fqname}.",
+                    message=f"{detail_prefix}Pickle payload ({safe_member}) invokes dangerous callable: {safe_fqname}.",
                     remediation="Quarantine this artifact immediately. Never load untrusted pickle checkpoints; convert trusted models to .safetensors.",
                     owasp="LLM03:2025 Supply Chain",
                     evidence=inv.evidence,
@@ -140,10 +143,11 @@ def scan_weight_file(path: Path) -> list[Finding]:
             )
 
         for ref in result.uninvoked_globals:
+            safe_fqname = sanitize_text(ref.fqname)
             evidence = (
-                f"{ref.fqname} (referenced; stream truncated before invocation)"
+                f"{safe_fqname} (referenced; stream truncated before invocation)"
                 if result.truncated
-                else ref.fqname
+                else safe_fqname
             )
             findings.append(
                 Finding(
@@ -152,7 +156,7 @@ def scan_weight_file(path: Path) -> list[Finding]:
                     severity=Severity.CRITICAL,
                     category="model-artifact",
                     file_path=location,
-                    message=f"{detail_prefix}Pickle payload ({member_name}) references dangerous callable: {ref.fqname}.",
+                    message=f"{detail_prefix}Pickle payload ({safe_member}) references dangerous callable: {safe_fqname}.",
                     remediation="Quarantine this artifact immediately. Never load untrusted pickle checkpoints; convert trusted models to .safetensors.",
                     owasp="LLM03:2025 Supply Chain",
                     evidence=evidence,
@@ -161,6 +165,7 @@ def scan_weight_file(path: Path) -> list[Finding]:
 
         if not has_dangerous:
             if result.truncated:
+                safe_error = sanitize_text(result.parse_error or "unexpected EOF")
                 findings.append(
                     Finding(
                         rule_id="SB-WGT-002",
@@ -169,12 +174,12 @@ def scan_weight_file(path: Path) -> list[Finding]:
                         category="model-artifact",
                         file_path=location,
                         message=(
-                            f"{detail_prefix}Pickle stream ({member_name}) is malformed or truncated "
-                            f"({result.parse_error or 'unexpected EOF'})."
+                            f"{detail_prefix}Pickle stream ({safe_member}) is malformed or truncated "
+                            f"({safe_error})."
                         ),
                         remediation="Quarantine this artifact and inspect manually. Truncated Pickle streams can hide payloads from static scanners.",
                         owasp="LLM03:2025 Supply Chain",
-                        evidence=result.parse_error or "truncated",
+                        evidence=safe_error,
                     )
                 )
             else:
@@ -185,7 +190,7 @@ def scan_weight_file(path: Path) -> list[Finding]:
                         severity=Severity.MEDIUM,
                         category="model-artifact",
                         file_path=location,
-                        message=f"{detail_prefix}Model artifact uses Python Pickle ({member_name}), which permits arbitrary code execution on load.",
+                        message=f"{detail_prefix}Model artifact uses Python Pickle ({safe_member}), which permits arbitrary code execution on load.",
                         remediation="Prefer .safetensors or signed .gguf formats for model distribution.",
                         owasp="LLM03:2025 Supply Chain",
                     )

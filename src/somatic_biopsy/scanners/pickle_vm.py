@@ -19,6 +19,8 @@ BYTES_PREVIEW_LEN = 64
 MAX_CONTAINER_ITEMS = 64
 MAX_ARG_STR_LEN = 120
 MAX_CALL_STR_LEN = 200
+MAX_FORMAT_NODES = 128
+MAX_INT_DISPLAY_BITS = 1024
 
 DANGEROUS_CALLABLES: frozenset[str] = frozenset(
     {
@@ -186,6 +188,13 @@ class DictVal:
 
 
 @dataclass(frozen=True)
+class SetVal:
+    """Symbolic set or frozenset container."""
+
+    items: tuple[SymVal, ...]
+
+
+@dataclass(frozen=True)
 class CallExpr:
     """Symbolic invocation produced by REDUCE, INST, OBJ, NEWOBJ*, or BUILD."""
 
@@ -203,7 +212,7 @@ class UnknownVal:
     opcode: str
 
 
-SymVal: TypeAlias = Mark | CallableRef | LiteralVal | BytesSummary | SeqVal | DictVal | CallExpr | UnknownVal
+SymVal: TypeAlias = Mark | CallableRef | LiteralVal | BytesSummary | SeqVal | DictVal | SetVal | CallExpr | UnknownVal
 
 
 @dataclass(frozen=True)
@@ -260,67 +269,155 @@ def _format_bytes_summary(val: BytesSummary) -> str:
     return f"<bytes: {val.length} bytes>"
 
 
+def sanitize_text(text: str) -> str:
+    """Escape control, ANSI, BiDi, and non-printable-ASCII characters."""
+    if text.isascii() and text.isprintable():
+        return text
+    out: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if 0x20 <= code <= 0x7E:
+            out.append(ch)
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif code <= 0xFF:
+            out.append(f"\\x{code:02x}")
+        elif code <= 0xFFFF:
+            out.append(f"\\u{code:04x}")
+        else:
+            out.append(f"\\U{code:08x}")
+    return "".join(out)
+
+
+@dataclass
+class _FormatBudget:
+    max_nodes: int = MAX_FORMAT_NODES
+    max_chars: int = MAX_CALL_STR_LEN
+    nodes: int = 0
+
+    def consume(self) -> bool:
+        if self.nodes >= self.max_nodes:
+            return False
+        self.nodes += 1
+        return True
+
+
 def _format_literal(val: LiteralVal) -> str:
     if isinstance(val.value, str):
         rendered = ascii(val.value)
         if val.truncated and len(rendered) >= 2:
             return rendered[:-1] + "..." + rendered[-1]
         return rendered
+    if isinstance(val.value, int) and not isinstance(val.value, bool):
+        bits = abs(val.value).bit_length()
+        if bits > MAX_INT_DISPLAY_BITS:
+            return f"<int: {bits} bits>"
+        try:
+            return repr(val.value)
+        except ValueError:
+            return f"<int: {bits} bits>"
     return repr(val.value)
 
 
-def _format_sym(val: SymVal, *, depth: int = 0) -> str:
-    if depth > 8:
+def _format_sym(val: SymVal, *, depth: int = 0, budget: _FormatBudget | None = None) -> str:
+    if budget is None:
+        budget = _FormatBudget()
+    if depth > 8 or not budget.consume():
         return "..."
     if isinstance(val, CallableRef):
-        return val.fqname or "<callable>"
+        return sanitize_text(val.fqname) or "<callable>"
     if isinstance(val, LiteralVal):
         return _format_literal(val)
     if isinstance(val, BytesSummary):
         return _format_bytes_summary(val)
     if isinstance(val, SeqVal):
-        inner = ", ".join(_truncate_text(_format_sym(item, depth=depth + 1), MAX_ARG_STR_LEN) for item in val.items)
+        parts: list[str] = []
+        cur_len = 0
+        for item in val.items:
+            if cur_len >= MAX_ARG_STR_LEN or budget.nodes >= budget.max_nodes:
+                parts.append("...")
+                break
+            rendered = _truncate_text(_format_sym(item, depth=depth + 1, budget=budget), MAX_ARG_STR_LEN)
+            parts.append(rendered)
+            cur_len += len(rendered) + 2
+        inner = ", ".join(parts)
         if val.kind == "tuple":
             if len(val.items) == 1:
                 return f"({inner},)"
             return f"({inner})"
         return f"[{inner}]"
+    if isinstance(val, SetVal):
+        if not val.items:
+            return "set()"
+        parts = []
+        cur_len = 0
+        for item in val.items:
+            if cur_len >= MAX_ARG_STR_LEN or budget.nodes >= budget.max_nodes:
+                parts.append("...")
+                break
+            rendered = _truncate_text(_format_sym(item, depth=depth + 1, budget=budget), MAX_ARG_STR_LEN)
+            parts.append(rendered)
+            cur_len += len(rendered) + 2
+        return "{" + ", ".join(parts) + "}"
     if isinstance(val, DictVal):
-        pairs = ", ".join(
-            f"{_truncate_text(_format_sym(k, depth=depth + 1), MAX_ARG_STR_LEN)}: "
-            f"{_truncate_text(_format_sym(v, depth=depth + 1), MAX_ARG_STR_LEN)}"
-            for k, v in val.entries
-        )
-        return "{" + pairs + "}"
+        pairs: list[str] = []
+        cur_len = 0
+        for k, v in val.entries:
+            if cur_len >= MAX_ARG_STR_LEN or budget.nodes >= budget.max_nodes:
+                pairs.append("...")
+                break
+            k_str = _truncate_text(_format_sym(k, depth=depth + 1, budget=budget), MAX_ARG_STR_LEN)
+            v_str = _truncate_text(_format_sym(v, depth=depth + 1, budget=budget), MAX_ARG_STR_LEN)
+            pair = f"{k_str}: {v_str}"
+            pairs.append(pair)
+            cur_len += len(pair) + 2
+        return "{" + ", ".join(pairs) + "}"
     if isinstance(val, CallExpr):
-        return _format_call_unbounded(val, depth=depth + 1)
+        return _format_call_unbounded(val, depth=depth + 1, budget=budget)
     if isinstance(val, UnknownVal):
-        return f"<{val.opcode}>"
+        return f"<{sanitize_text(val.opcode)}>"
     return "<MARK>"
 
 
-def _format_call_unbounded(expr: CallExpr, *, depth: int = 0) -> str:
-    if depth > 8:
+def _format_call_unbounded(expr: CallExpr, *, depth: int = 0, budget: _FormatBudget | None = None) -> str:
+    if budget is None:
+        budget = _FormatBudget()
+    if depth > 8 or not budget.consume():
         return "..."
-    target_str = _format_sym(expr.target, depth=depth)
-    parts: list[str] = [
-        _truncate_text(_format_sym(arg, depth=depth), MAX_ARG_STR_LEN)
-        for arg in expr.args
-    ]
+    target_str = _format_sym(expr.target, depth=depth, budget=budget)
+    parts: list[str] = []
+    cur_len = len(target_str) + 2
+    for arg in expr.args:
+        if cur_len > budget.max_chars or budget.nodes >= budget.max_nodes:
+            parts.append("...")
+            break
+        rendered = _truncate_text(_format_sym(arg, depth=depth, budget=budget), MAX_ARG_STR_LEN)
+        parts.append(rendered)
+        cur_len += len(rendered) + 2
     for key, val in expr.kwargs:
+        if cur_len > budget.max_chars or budget.nodes >= budget.max_nodes:
+            parts.append("...")
+            break
         if isinstance(key, LiteralVal) and isinstance(key.value, str) and key.value.isidentifier():
-            parts.append(f"{key.value}={_truncate_text(_format_sym(val, depth=depth), MAX_ARG_STR_LEN)}")
+            kw_str = f"{key.value}={_truncate_text(_format_sym(val, depth=depth, budget=budget), MAX_ARG_STR_LEN)}"
         else:
-            parts.append(
-                f"{_truncate_text(_format_sym(key, depth=depth), MAX_ARG_STR_LEN)}: "
-                f"{_truncate_text(_format_sym(val, depth=depth), MAX_ARG_STR_LEN)}"
+            kw_str = (
+                f"{_truncate_text(_format_sym(key, depth=depth, budget=budget), MAX_ARG_STR_LEN)}: "
+                f"{_truncate_text(_format_sym(val, depth=depth, budget=budget), MAX_ARG_STR_LEN)}"
             )
+        parts.append(kw_str)
+        cur_len += len(kw_str) + 2
     return f"{target_str}({', '.join(parts)})"
 
 
 def format_call_expr(expr: CallExpr, max_len: int = MAX_CALL_STR_LEN) -> str:
     """Render a symbolic ``CallExpr`` into a sanitized, bounded string."""
-    rendered = _format_call_unbounded(expr, depth=0)
+    budget = _FormatBudget(max_nodes=MAX_FORMAT_NODES, max_chars=max(max_len, MAX_ARG_STR_LEN))
+    rendered = _format_call_unbounded(expr, depth=0, budget=budget)
     return _truncate_text(rendered, max_len)
 
 
@@ -359,72 +456,80 @@ def _resolve_indirection_target(expr: CallExpr) -> str | None:
     return None
 
 
-def _find_dangerous_fqname(expr: CallExpr, *, depth: int = 0) -> str | None:
-    if depth > 8:
-        return None
-    target = expr.target
-    if isinstance(target, CallableRef):
-        if target.fqname in DANGEROUS_CALLABLES:
-            return target.fqname
-        return _resolve_indirection_target(expr)
-    if isinstance(target, CallExpr):
-        return _find_dangerous_fqname(target, depth=depth + 1)
+def _find_dangerous_fqname(expr: CallExpr, *, visited: set[int] | None = None) -> str | None:
+    if visited is None:
+        visited = set()
+    cur: SymVal = expr
+    while isinstance(cur, CallExpr):
+        node_id = id(cur)
+        if node_id in visited:
+            return None
+        visited.add(node_id)
+        target = cur.target
+        if isinstance(target, CallableRef):
+            if target.fqname in DANGEROUS_CALLABLES:
+                return target.fqname
+            return _resolve_indirection_target(cur)
+        cur = target
     return None
 
 
-def _find_dangerous_in_value(val: SymVal, *, depth: int = 0) -> str | None:
-    if depth > 8:
-        return None
-    if isinstance(val, CallableRef):
-        return val.fqname if val.fqname in DANGEROUS_CALLABLES else None
-    if isinstance(val, CallExpr):
-        hit = _find_dangerous_fqname(val, depth=depth + 1)
-        if hit:
-            return hit
-        for arg in val.args:
-            hit = _find_dangerous_in_value(arg, depth=depth + 1)
+def _find_dangerous_in_value(val: SymVal, *, visited: set[int] | None = None) -> str | None:
+    if visited is None:
+        visited = set()
+    target_visited: set[int] = set()
+    worklist: list[SymVal] = [val]
+    while worklist:
+        cur = worklist.pop()
+        node_id = id(cur)
+        if node_id in visited:
+            continue
+        visited.add(node_id)
+        if isinstance(cur, CallableRef):
+            if cur.fqname in DANGEROUS_CALLABLES:
+                return cur.fqname
+        elif isinstance(cur, CallExpr):
+            hit = _find_dangerous_fqname(cur, visited=target_visited)
             if hit:
                 return hit
-        for k, v in val.kwargs:
-            hit = _find_dangerous_in_value(k, depth=depth + 1) or _find_dangerous_in_value(v, depth=depth + 1)
-            if hit:
-                return hit
-        return None
-    if isinstance(val, SeqVal):
-        for item in val.items:
-            hit = _find_dangerous_in_value(item, depth=depth + 1)
-            if hit:
-                return hit
-        return None
-    if isinstance(val, DictVal):
-        for k, v in val.entries:
-            hit = _find_dangerous_in_value(k, depth=depth + 1) or _find_dangerous_in_value(v, depth=depth + 1)
-            if hit:
-                return hit
-        return None
+            worklist.extend(cur.args)
+            for k, v in cur.kwargs:
+                worklist.append(k)
+                worklist.append(v)
+        elif isinstance(cur, (SeqVal, SetVal)):
+            worklist.extend(cur.items)
+        elif isinstance(cur, DictVal):
+            for k, v in cur.entries:
+                worklist.append(k)
+                worklist.append(v)
     return None
 
 
-def _collect_dangerous_refs(val: SymVal, out: set[str], *, depth: int = 0) -> None:
-    if depth > 8:
-        return
-    if isinstance(val, CallableRef):
-        if val.fqname in DANGEROUS_CALLABLES:
-            out.add(val.fqname)
-    elif isinstance(val, CallExpr):
-        _collect_dangerous_refs(val.target, out, depth=depth + 1)
-        for arg in val.args:
-            _collect_dangerous_refs(arg, out, depth=depth + 1)
-        for k, v in val.kwargs:
-            _collect_dangerous_refs(k, out, depth=depth + 1)
-            _collect_dangerous_refs(v, out, depth=depth + 1)
-    elif isinstance(val, SeqVal):
-        for item in val.items:
-            _collect_dangerous_refs(item, out, depth=depth + 1)
-    elif isinstance(val, DictVal):
-        for k, v in val.entries:
-            _collect_dangerous_refs(k, out, depth=depth + 1)
-            _collect_dangerous_refs(v, out, depth=depth + 1)
+def _collect_dangerous_refs(val: SymVal, out: set[str], *, visited: set[int] | None = None) -> None:
+    if visited is None:
+        visited = set()
+    worklist: list[SymVal] = [val]
+    while worklist:
+        cur = worklist.pop()
+        node_id = id(cur)
+        if node_id in visited:
+            continue
+        visited.add(node_id)
+        if isinstance(cur, CallableRef):
+            if cur.fqname in DANGEROUS_CALLABLES:
+                out.add(cur.fqname)
+        elif isinstance(cur, CallExpr):
+            worklist.append(cur.target)
+            worklist.extend(cur.args)
+            for k, v in cur.kwargs:
+                worklist.append(k)
+                worklist.append(v)
+        elif isinstance(cur, (SeqVal, SetVal)):
+            worklist.extend(cur.items)
+        elif isinstance(cur, DictVal):
+            for k, v in cur.entries:
+                worklist.append(k)
+                worklist.append(v)
 
 
 def _pop_to_mark(stack: list[SymVal]) -> list[SymVal]:
@@ -451,13 +556,14 @@ def _record_invocation(
     active_entries: list[tuple[CallExpr, DangerousInvocation]],
     invoked_fqnames: set[str],
 ) -> None:
+    # Format evidence before mutating invoked_fqnames so a formatting failure can never hide a finding.
+    evidence = format_call_expr(expr, max_len=MAX_CALL_STR_LEN)
     invoked_fqnames.add(fqname)
     _collect_dangerous_refs(expr.target, invoked_fqnames)
     if expr.opcode == "BUILD":
         for arg in expr.args:
             _collect_dangerous_refs(arg, invoked_fqnames)
 
-    evidence = format_call_expr(expr, max_len=MAX_CALL_STR_LEN)
     invocation = DangerousInvocation(
         fqname=fqname,
         evidence=evidence,
@@ -647,6 +753,28 @@ def analyze_pickle_stream(
                         new_entries.append((items[i], items[i + 1]))
                     if new_entries:
                         stack[-1] = DictVal(dct.entries + tuple(new_entries))
+            elif op == "EMPTY_SET":
+                _push(stack, SetVal(()), max_stack_depth)
+            elif op == "ADDITEMS":
+                new_items = _pop_to_mark(stack)
+                if stack and isinstance(stack[-1], SetVal):
+                    s = stack[-1]
+                    remaining = MAX_CONTAINER_ITEMS - len(s.items)
+                    if remaining > 0:
+                        stack[-1] = SetVal(s.items + tuple(new_items[:remaining]))
+            elif op == "FROZENSET":
+                items = _pop_to_mark(stack)[:MAX_CONTAINER_ITEMS]
+                _push(stack, SetVal(tuple(items)), max_stack_depth)
+            elif op == "PERSID":
+                _push(stack, UnknownVal(op), max_stack_depth)
+            elif op == "BINPERSID":
+                if stack:
+                    stack.pop()
+                _push(stack, UnknownVal(op), max_stack_depth)
+            elif op == "NEXT_BUFFER":
+                _push(stack, UnknownVal(op), max_stack_depth)
+            elif op == "READONLY_BUFFER":
+                continue
 
             # Memo table
             elif op in _PUT_OPCODES:
@@ -724,7 +852,7 @@ def analyze_pickle_stream(
 
     except (ValueError, EOFError, IndexError, UnicodeDecodeError, OverflowError) as exc:
         truncated = True
-        parse_error = f"{type(exc).__name__}: {exc}"
+        parse_error = sanitize_text(f"{type(exc).__name__}: {exc}")
 
     if not saw_stop and not truncated:
         truncated = True

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from somatic_biopsy import __version__
 from somatic_biopsy.cli import main as cli_main
-from somatic_biopsy.models import Severity
+from somatic_biopsy.models import Finding, Severity
 from somatic_biopsy.reporters import format_json, format_sarif, format_terminal
 from somatic_biopsy.scanners.pickle_vm import (
     BytesSummary,
@@ -336,6 +336,189 @@ class TestPickleVM(unittest.TestCase):
         self.assertFalse(res_safe.truncated)
         self.assertEqual(res_safe.invocations, [])
         self.assertEqual(res_safe.uninvoked_globals, [])
+
+    def test_set_frozenset_persid_buffer_opcodes_and_bypass_regression(self) -> None:
+        # Benign set pickle must not crash on MEMOIZE or trigger HIGH SB-WGT-002
+        benign_set = pickle.dumps({1, 2}, protocol=4)
+        res_set = analyze_pickle_stream(benign_set)
+        self.assertFalse(res_set.truncated)
+        self.assertEqual(res_set.invocations, [])
+        self.assertEqual(res_set.uninvoked_globals, [])
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "benign_set.pkl"
+            p.write_bytes(benign_set)
+            findings = scan_weight_file(p)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].rule_id, "SB-WGT-002")
+            self.assertEqual(findings[0].severity, Severity.MEDIUM)
+
+        # Protocol-4 EMPTY_SET memo-shift bypass regression
+        bypass_stream = (
+            b"\x80\x04"
+            b"\x8f"  # EMPTY_SET
+            b"\x94"  # MEMOIZE (0)
+            b"0"     # POP
+            b"cos\nsystem\n"
+            b"\x94"  # MEMOIZE (1)
+            b"0"     # POP
+            b"h\x01" # BINGET 1
+            + _short_binunicode("echo PWNED")
+            + b"\x85R."
+        )
+        res_bypass = analyze_pickle_stream(bypass_stream)
+        self.assertFalse(res_bypass.truncated)
+        self.assertEqual(len(res_bypass.invocations), 1)
+        self.assertEqual(res_bypass.invocations[0].fqname, "os.system")
+        self.assertEqual(res_bypass.invocations[0].evidence, "os.system('echo PWNED')")
+
+        # FROZENSET, PERSID, BINPERSID, NEXT_BUFFER, READONLY_BUFFER preserve stack balance
+        mixed = (
+            b"\x80\x05"
+            b"(K\x01K\x02\x920"   # MARK 1 2 FROZENSET POP
+            b"Ppid1\n0"            # PERSID POP
+            b"K\x07Q0"             # 7 BINPERSID POP
+            b"\x97\x980"           # NEXT_BUFFER READONLY_BUFFER POP
+            b"cposix\nsystem\n"
+            + _short_binunicode("id")
+            + b"\x85R."
+        )
+        res_mixed = analyze_pickle_stream(mixed)
+        self.assertFalse(res_mixed.truncated)
+        self.assertEqual([i.evidence for i in res_mixed.invocations], ["posix.system('id')"])
+
+        # ADDITEMS containing a dangerous callable passed to BUILD
+        set_build = b"\x80\x04cfoo\nBar\n)R\x8f(cos\nsystem\n\x90b."
+        res_sb = analyze_pickle_stream(set_build)
+        self.assertFalse(res_sb.truncated)
+        self.assertEqual(len(res_sb.invocations), 1)
+        self.assertEqual(res_sb.invocations[0].opcode, "BUILD")
+        self.assertIn("os.system", res_sb.invocations[0].evidence)
+
+    def test_memoized_dag_exponential_dos_bounded(self) -> None:
+        # Build a compact DAG: branch=64, depth=5 via MEMOIZE/BINGET (64^5 = 1B paths without visited/budget)
+        chunks = [b"\x80\x04" + _short_binunicode("leaf") + b"\x94"]  # memo 0
+        for level in range(5):
+            chunks.append(b"](")
+            chunks.append(bytes([ord("h"), level]) * 64)
+            chunks.append(b"e\x94")
+        # Append a dangerous call referencing the DAG root (memo 5)
+        chunks.append(b"cfoo\nBar\n)R}" + _short_binunicode("dag") + b"h\x05sb.")
+        chunks.append(b"")
+        dag_stream = (
+            b"".join(chunks[:-2])
+            + b"0"
+            + b"cposix\nsystem\nh\x05\x85R."
+        )
+        t0 = time.perf_counter()
+        res = analyze_pickle_stream(dag_stream)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertFalse(res.truncated)
+        self.assertEqual(len(res.invocations), 1)
+        self.assertLess(elapsed_ms, 50.0, f"DAG analysis took {elapsed_ms:.1f} ms")
+
+        # Also verify BUILD scanning the same DAG finishes fast without hiding a dangerous leaf
+        dag_evil_chunks = [b"\x80\x04cos\nsystem\n\x94"]
+        for level in range(4):
+            dag_evil_chunks.append(b"](")
+            dag_evil_chunks.append(bytes([ord("h"), level]) * 64)
+            dag_evil_chunks.append(b"e\x94")
+        dag_evil_stream = b"".join(dag_evil_chunks) + b"0cfoo\nBar\n)Rh\x04b."
+        t1 = time.perf_counter()
+        res_evil = analyze_pickle_stream(dag_evil_stream)
+        elapsed_evil_ms = (time.perf_counter() - t1) * 1000.0
+        self.assertFalse(res_evil.truncated)
+        self.assertEqual(len(res_evil.invocations), 1)
+        self.assertEqual(res_evil.invocations[0].fqname, "os.system")
+        self.assertLess(elapsed_evil_ms, 50.0, f"Evil DAG BUILD took {elapsed_evil_ms:.1f} ms")
+
+    def test_huge_long4_int_does_not_drop_findings(self) -> None:
+        # 5000-digit integer exceeds Python's default 4300-digit int-to-str limit
+        huge = 10**5000
+        huge_bytes = huge.to_bytes((huge.bit_length() + 8) // 8, "little", signed=True)
+        stream = (
+            b"\x80\x04cposix\nsystem\n"
+            b"\x8b" + struct.pack("<I", len(huge_bytes)) + huge_bytes
+            + b"\x85R0"
+            b"csubprocess\nPopen\n"
+            + _short_binunicode("id")
+            + b"\x85R."
+        )
+        res = analyze_pickle_stream(stream)
+        self.assertFalse(res.truncated)
+        self.assertEqual(len(res.invocations), 2)
+        self.assertEqual(res.invocations[0].fqname, "posix.system")
+        self.assertIn("<int:", res.invocations[0].evidence)
+        self.assertEqual(res.invocations[1].fqname, "subprocess.Popen")
+        self.assertEqual(res.invocations[1].evidence, "subprocess.Popen('id')")
+
+    def test_uppercase_pkl_member_in_zip_detected(self) -> None:
+        payload = pickle.dumps(_InertReduce(posix.system, ("id",)), protocol=4)
+        with tempfile.TemporaryDirectory() as tmp:
+            pt = Path(tmp) / "upper.pt"
+            with zipfile.ZipFile(pt, "w") as zf:
+                zf.writestr("model/DATA.PKL", payload)
+            findings = scan_weight_file(pt)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].rule_id, "SB-WGT-001")
+            self.assertEqual(findings[0].severity, Severity.CRITICAL)
+            self.assertIn("model/DATA.PKL", findings[0].file_path)
+            self.assertEqual(findings[0].evidence, "posix.system('id')")
+
+    def test_callable_ref_member_name_and_terminal_sanitization(self) -> None:
+        # STACK_GLOBAL with ANSI escape and BiDi override in BUILD target
+        sg_stream = (
+            b"\x80\x04"
+            + _short_binunicode("ev\x1b[2Jil\u202e")
+            + _short_binunicode("Cls")
+            + b"\x93)R}"
+            + _short_binunicode("fn")
+            + b"cos\nsystem\nsb."
+        )
+        res_sg = analyze_pickle_stream(sg_stream)
+        self.assertEqual(len(res_sg.invocations), 1)
+        self.assertNotIn("\x1b", res_sg.invocations[0].evidence)
+        self.assertNotIn("\u202e", res_sg.invocations[0].evidence)
+        self.assertIn("\\x1b", res_sg.invocations[0].evidence)
+        self.assertIn("\\u202e", res_sg.invocations[0].evidence)
+
+        # GLOBAL with ANSI escape in BUILD target
+        gl_stream = b"\x80\x04cfoo\x1b[2J\nBar\n)R}" + _short_binunicode("fn") + b"cos\nsystem\nsb."
+        res_gl = analyze_pickle_stream(gl_stream)
+        self.assertEqual(len(res_gl.invocations), 1)
+        self.assertNotIn("\x1b", res_gl.invocations[0].evidence)
+        self.assertIn("\\x1b", res_gl.invocations[0].evidence)
+
+        # ZIP member name containing ANSI escape and BiDi override
+        with tempfile.TemporaryDirectory() as tmp:
+            pt = Path(tmp) / "esc_member.pt"
+            with zipfile.ZipFile(pt, "w") as zf:
+                zf.writestr("model/data\x1b[2J\u202e.pkl", pickle.dumps(_InertReduce(posix.system, ("id",)), protocol=4))
+            findings = scan_weight_file(pt)
+            term = format_terminal(findings, 1, use_color=False)
+            js = format_json(findings, 1)
+            sarif_str = format_sarif(findings)
+            for rendered in (term, js, sarif_str):
+                self.assertNotIn("\x1b", rendered)
+                self.assertNotIn("\u202e", rendered)
+                self.assertIn("\\x1b", rendered)
+                self.assertIn("\\u202e", rendered)
+
+        # Defense-in-depth sanitization inside format_terminal itself
+        dirty = Finding(
+            rule_id="SB-WGT-001",
+            title="Title\x1b[2J",
+            severity=Severity.CRITICAL,
+            category="model-artifact",
+            file_path="evil\x1b[2J.pkl",
+            message="msg\u202e",
+            remediation="fix\x1b[H",
+            evidence="ev\x1b[2J\u202e",
+        )
+        dirty_term = format_terminal([dirty], 1, use_color=False)
+        self.assertNotIn("\x1b", dirty_term)
+        self.assertNotIn("\u202e", dirty_term)
+        self.assertIn("\\x1b", dirty_term)
+        self.assertIn("\\u202e", dirty_term)
 
 
 if __name__ == "__main__":
