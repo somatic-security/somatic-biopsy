@@ -18,7 +18,7 @@ from pathlib import Path
 from somatic_biopsy import __version__
 from somatic_biopsy.cli import main as cli_main
 from somatic_biopsy.models import Severity
-from somatic_biopsy.reporters import format_json, format_sarif, format_terminal
+from somatic_biopsy.reporters import _sanitize_terminal_text, format_json, format_sarif, format_terminal
 from somatic_biopsy.scanners.pickle_vm import (
     MAX_CONTAINER_ITEMS,
     MAX_STRING_LEN,
@@ -26,6 +26,7 @@ from somatic_biopsy.scanners.pickle_vm import (
     CallableRef,
     CallExpr,
     LiteralVal,
+    SetVal,
     analyze_pickle_stream,
     format_call_expr,
 )
@@ -523,6 +524,31 @@ class TestPickleWeightsSarifAndCLI(unittest.TestCase):
             self.assertIn("Somatic Biopsy v0.2.1", term_out)
             self.assertIn("Evidence : posix.system('echo PWNED')", term_out)
             self.assertIn("Mapping  : LLM03:2025 Supply Chain", term_out)
+
+    def test_frame_truncation_setval_and_c1_cf_sanitization(self) -> None:
+        # Truncated FRAME header/body preserves uninvoked global and flags truncation
+        frame_trunc = b"\x80\x04\x95\xff\x00\x00\x00\x00\x00\x00\x00cposix\nsystem\n"
+        res_frame = analyze_pickle_stream(frame_trunc)
+        self.assertTrue(res_frame.truncated)
+        self.assertEqual(res_frame.uninvoked_globals, [CallableRef("posix", "system")])
+
+        # SetVal formatting and >MAX_CONTAINER_ITEMS cap
+        set_cap = b"\x80\x04\x8f(" + (b"K\x01" * (MAX_CONTAINER_ITEMS + 20)) + b"\x90."
+        res_set = analyze_pickle_stream(set_cap)
+        self.assertFalse(res_set.truncated)
+        self.assertEqual(
+            format_call_expr(
+                CallExpr(CallableRef("posix", "system"), (SetVal(()), SetVal((LiteralVal(1), LiteralVal("a")))))
+            ),
+            "posix.system(set(), {1, 'a'})",
+        )
+
+        # C1 controls, DEL, and Unicode Cf format chars are escaped in terminal sanitizer
+        dirty = "a\x7fb\x85c\x9bd\u200be\u2066f\U000e0001g"
+        cleaned = _sanitize_terminal_text(dirty)
+        for bad in ("\x7f", "\x85", "\x9b", "\u200b", "\u2066", "\U000e0001"):
+            self.assertNotIn(bad, cleaned)
+        self.assertEqual(cleaned, "a\\x7fb\\x85c\\x9bd\\u200be\\u2066f\\U000e0001g")
 
 
 if __name__ == "__main__":
